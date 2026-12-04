@@ -533,13 +533,15 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
               return { error: 'Task not found.' };
             }
 
+            // Stage edits so a validation failure cannot mutate the stored task.
+            const updatedTask = { ...task };
             if (body.dueDate !== undefined) {
               const nextDue = cleanString(body.dueDate, 20);
               if (!isValidIsoDate(nextDue)) {
                 set.status = 400;
                 return { error: 'Due date must be a valid YYYY-MM-DD calendar date.' };
               }
-              task.dueDate = nextDue;
+              updatedTask.dueDate = nextDue;
             }
             if (body.title !== undefined) {
               const nextTitle = cleanString(body.title, 180);
@@ -547,16 +549,16 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
                 set.status = 400;
                 return { error: 'Task title cannot be empty.' };
               }
-              task.title = nextTitle;
+              updatedTask.title = nextTitle;
             }
             if (body.project !== undefined) {
               const nextProject = cleanString(body.project, 80);
-              if (nextProject) task.project = nextProject;
+              if (nextProject) updatedTask.project = nextProject;
             }
             if (body.assigneeId !== undefined) {
               const nextAssignee = cleanString(body.assigneeId, 80);
               if (workspace.members.some((m) => m.id === nextAssignee)) {
-                task.assigneeId = nextAssignee;
+                updatedTask.assigneeId = nextAssignee;
               }
             }
             if (body.status !== undefined) {
@@ -565,7 +567,7 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
                 set.status = 400;
                 return { error: 'Invalid status.' };
               }
-              task.status = nextStatus;
+              updatedTask.status = nextStatus;
             }
             if (body.priority !== undefined) {
               const nextPriority = cleanString(body.priority, 20) as TaskPriority;
@@ -573,19 +575,20 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
                 set.status = 400;
                 return { error: 'Invalid priority.' };
               }
-              task.priority = nextPriority;
+              updatedTask.priority = nextPriority;
             }
             if (body.notes !== undefined) {
-              task.notes = cleanString(body.notes, 1000);
+              updatedTask.notes = cleanString(body.notes, 1000);
             }
             if (body.googleTaskId !== undefined) {
-              task.googleTaskId = cleanString(body.googleTaskId, 160) || undefined;
+              updatedTask.googleTaskId = cleanString(body.googleTaskId, 160) || undefined;
             }
             if (body.googleTaskListId !== undefined) {
-              task.googleTaskListId = cleanString(body.googleTaskListId, 160) || undefined;
+              updatedTask.googleTaskListId = cleanString(body.googleTaskListId, 160) || undefined;
             }
 
-            task.updatedAt = new Date().toISOString();
+            updatedTask.updatedAt = new Date().toISOString();
+            Object.assign(task, updatedTask);
             store.save();
             return { task, workspace };
           }
