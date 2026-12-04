@@ -68,6 +68,16 @@ export function getGoogleAccessToken(): string | null {
   return cachedAccessToken;
 }
 
+export async function getGoogleIdToken(): Promise<string | null> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return null;
+  try {
+    return await currentUser.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
 export async function signOutGoogleWorkspace(): Promise<void> {
   await auth.signOut();
   cachedAccessToken = null;

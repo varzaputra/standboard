@@ -36,7 +36,14 @@ import {
   float32ToBase64Pcm16,
   Pcm24kPlayer,
 } from '../utils/audioPcm';
-import { workspaceApi } from '../services/workspaceApi';
+import {
+  connectLiveInterviewSocket,
+  connectLiveTranscribeSocket,
+  workspaceApi,
+  type LiveInterviewEdenSocket,
+  type LiveTranscribeEdenSocket,
+} from '../services/workspaceApi';
+import { getGoogleIdToken } from '../services/googleAuth';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface StandupLiveViewProps {
@@ -169,7 +176,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     Array<{ id: string; speaker: 'You' | 'StandBoard AI'; text: string }>
   >([]);
 
-  const interviewWsRef = useRef<WebSocket | null>(null);
+  const interviewWsRef = useRef<LiveInterviewEdenSocket | null>(null);
   const interviewAudioCtxRef = useRef<AudioContext | null>(null);
   const interviewStreamRef = useRef<MediaStream | null>(null);
   const interviewPlayerRef = useRef<Pcm24kPlayer | null>(null);
@@ -185,7 +192,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   const [interimTranscript, setInterimTranscript] = useState('');
   const [finalTranscript, setFinalTranscript] = useState('');
 
-  const transcribeWsRef = useRef<WebSocket | null>(null);
+  const transcribeWsRef = useRef<LiveTranscribeEdenSocket | null>(null);
   const transcribeAudioCtxRef = useRef<AudioContext | null>(null);
   const transcribeStreamRef = useRef<MediaStream | null>(null);
   const transcribeActiveRef = useRef(false);
@@ -274,6 +281,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     setInterviewTurns([]);
 
     try {
+      const token = await getGoogleIdToken();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       interviewStreamRef.current = stream;
 
@@ -283,17 +291,14 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         division.name,
         interviewLanguage
       );
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const qs = new URLSearchParams({
+      const socket = connectLiveInterviewSocket({
         memberName: memberDisplayName,
         divisionName: division.name,
         voice: voiceName,
         language: interviewLanguage,
+        token: token ?? undefined,
       });
-      const ws = new WebSocket(
-        `${protocol}//${window.location.host}/ws/live-interview?${qs.toString()}`
-      );
-      interviewWsRef.current = ws;
+      interviewWsRef.current = socket;
 
       const player = new Pcm24kPlayer();
       player.ensureContext();
@@ -309,24 +314,32 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       let hadServerError = false;
 
       processor.onaudioprocess = (ev) => {
-        if (!interviewActiveRef.current || ws.readyState !== WebSocket.OPEN) return;
+        if (!interviewActiveRef.current || socket.ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
         const base64 = float32ToBase64Pcm16(ev.inputBuffer.getChannelData(0));
-        ws.send(JSON.stringify({ audio: base64 }));
+        socket.send({ audio: base64 });
       };
 
-      ws.onmessage = (event) => {
+      socket.subscribe((event) => {
         try {
-          const data = JSON.parse(event.data);
+          const data = (
+            typeof event.data === 'string' ? JSON.parse(event.data) : event.data
+          ) as {
+            type?: string;
+            audio?: string;
+            text?: string;
+            error?: string;
+          };
+          if (!data || typeof data !== 'object') return;
           if (data.type === 'ready') {
             interviewActiveRef.current = true;
             setInterviewStatus('live');
             // Prompt AI interviewer to greet and begin once Gemini Live setup completes
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  text: promptConfig.openingMessage,
-                })
-              );
+            if (socket.ws.readyState === WebSocket.OPEN) {
+              socket.send({
+                text: promptConfig.openingMessage,
+              });
             }
           } else if (data.type === 'audio' && data.audio) {
             player.enqueue(data.audio);
@@ -335,7 +348,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           } else if (data.type === 'inputTranscript' && data.text) {
             setInterviewTurns((prev) => [
               ...prev,
-              { id: `u-${Date.now()}-${Math.random()}`, speaker: 'You', text: data.text },
+              { id: `u-${Date.now()}-${Math.random()}`, speaker: 'You', text: data.text! },
             ]);
           } else if (data.type === 'outputTranscript' && data.text) {
             setInterviewTurns((prev) => [
@@ -343,7 +356,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               {
                 id: `a-${Date.now()}-${Math.random()}`,
                 speaker: 'StandBoard AI',
-                text: data.text,
+                text: data.text!,
               },
             ]);
           } else if (data.type === 'error') {
@@ -359,20 +372,32 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         } catch {
           // ignore malformed event
         }
-      };
+      });
 
-      ws.onerror = () => {
+      socket.on('error', () => {
         hadServerError = true;
-        setInterviewError('Could not establish WebSocket connection for voice interview.');
+        setInterviewError(
+          !token && !interviewActiveRef.current
+            ? 'Sign in with Google is required to authenticate Gemini Live voice sessions.'
+            : 'Could not establish WebSocket connection for voice interview.'
+        );
         cleanupInterviewResources();
         setInterviewStatus('error');
-      };
+      });
 
-      ws.onclose = () => {
+      socket.on('close', () => {
         if (!hadServerError && interviewActiveRef.current) {
           stopVoiceInterview();
+        } else if (!hadServerError && !interviewActiveRef.current && interviewWsRef.current === socket) {
+          setInterviewError(
+            !token
+              ? 'Sign in with Google is required to authenticate Gemini Live voice sessions.'
+              : 'Voice interview connection closed before session became ready.'
+          );
+          cleanupInterviewResources();
+          setInterviewStatus('error');
         }
-      };
+      });
     } catch (err) {
       setInterviewError(
         err instanceof Error
@@ -410,14 +435,14 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     setInterimTranscript('');
 
     try {
+      const token = await getGoogleIdToken();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       transcribeStreamRef.current = stream;
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(
-        `${protocol}//${window.location.host}/ws/live-transcribe`
-      );
-      transcribeWsRef.current = ws;
+      const socket = connectLiveTranscribeSocket({
+        token: token ?? undefined,
+      });
+      transcribeWsRef.current = socket;
 
       const inputCtx = new AudioContext({ sampleRate: 16000 });
       transcribeAudioCtxRef.current = inputCtx;
@@ -429,14 +454,23 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       let hadServerError = false;
 
       processor.onaudioprocess = (ev) => {
-        if (!transcribeActiveRef.current || ws.readyState !== WebSocket.OPEN) return;
+        if (!transcribeActiveRef.current || socket.ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
         const base64 = float32ToBase64Pcm16(ev.inputBuffer.getChannelData(0));
-        ws.send(JSON.stringify({ audio: base64 }));
+        socket.send({ audio: base64 });
       };
 
-      ws.onmessage = (event) => {
+      socket.subscribe((event) => {
         try {
-          const data = JSON.parse(event.data);
+          const data = (
+            typeof event.data === 'string' ? JSON.parse(event.data) : event.data
+          ) as {
+            type?: string;
+            text?: string;
+            error?: string;
+          };
+          if (!data || typeof data !== 'object') return;
           if (data.type === 'ready') {
             transcribeActiveRef.current = true;
             setTranscribeStatus('listening');
@@ -444,7 +478,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             setInterimTranscript(data.text || '');
           } else if (data.type === 'final' && data.text) {
             setFinalTranscript((prev) =>
-              prev ? `${prev} ${data.text}`.trim() : data.text
+              prev ? `${prev} ${data.text}`.trim() : data.text!
             );
             setInterimTranscript('');
           } else if (data.type === 'error') {
@@ -460,20 +494,36 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         } catch {
           // ignore
         }
-      };
+      });
 
-      ws.onerror = () => {
+      socket.on('error', () => {
         hadServerError = true;
-        setTranscribeError('Failed to connect live transcription stream.');
+        setTranscribeError(
+          !token && !transcribeActiveRef.current
+            ? 'Sign in with Google is required to authenticate live transcription streams.'
+            : 'Failed to connect live transcription stream.'
+        );
         cleanupTranscribeResources();
         setTranscribeStatus('error');
-      };
+      });
 
-      ws.onclose = () => {
+      socket.on('close', () => {
         if (!hadServerError && transcribeActiveRef.current) {
           stopLiveTranscription();
+        } else if (
+          !hadServerError &&
+          !transcribeActiveRef.current &&
+          transcribeWsRef.current === socket
+        ) {
+          setTranscribeError(
+            !token
+              ? 'Sign in with Google is required to authenticate live transcription streams.'
+              : 'Live transcription stream closed before becoming ready.'
+          );
+          cleanupTranscribeResources();
+          setTranscribeStatus('error');
         }
-      };
+      });
     } catch (err) {
       setTranscribeError(
         err instanceof Error
@@ -898,9 +948,19 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           {interviewError && (
             <div
               role="alert"
-              className="mt-3 rounded-xl border border-red-300/40 bg-red-950/50 px-3.5 py-2 text-xs text-red-100"
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300/40 bg-red-950/50 px-3.5 py-2 text-xs text-red-100"
             >
-              {interviewError}
+              <span>{interviewError}</span>
+              {!googleUser && (
+                <button
+                  type="button"
+                  onClick={onGoogleSignIn}
+                  disabled={googleAuthBusy}
+                  className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#134E3E] hover:bg-emerald-50 disabled:opacity-60"
+                >
+                  {googleAuthBusy ? 'Connecting...' : 'Sign in with Google'}
+                </button>
+              )}
             </div>
           )}
 
@@ -1029,9 +1089,19 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
           {(transcribeError || uploadError) && (
             <div
               role="alert"
-              className="mx-5 mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700"
+              className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700"
             >
-              {transcribeError || uploadError}
+              <span>{transcribeError || uploadError}</span>
+              {transcribeError && !googleUser && (
+                <button
+                  type="button"
+                  onClick={onGoogleSignIn}
+                  disabled={googleAuthBusy}
+                  className="rounded-lg bg-[#0B6B53] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#085441] disabled:opacity-60"
+                >
+                  {googleAuthBusy ? 'Connecting...' : 'Sign in with Google'}
+                </button>
+              )}
             </div>
           )}
 

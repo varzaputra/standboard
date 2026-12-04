@@ -2,6 +2,21 @@
 
 All notable changes to StandBoard are documented in this file.
 
+## [1.0.8] - 2026-12-04
+
+### Changed
+- **Elysia 2 RC + Bun + Eden Treaty Migration (`server.ts`, `src/server/*`, `src/services/workspaceApi.ts`)**:
+  - Migrated backend runtime from Express 4 + `ws` on Node.js to **Elysia `2.0.0-rc.7`** running natively on **Bun `1.4.5`** with pinned versions locked in `bun.lock` (`@elysia/eden@2.0.0-rc.1`, `@elysia/static@2.0.0-rc.0`, `jose@6.2.19`, `@types/bun@1.4.5`).
+  - Adopted full **Eden Treaty** (`treaty<App>(origin, { parseDate: false })`) across all frontend API requests and native Elysia 2 `.ws()` subscriptions (`/ws/live-interview` and `/ws/live-transcribe` reading `ws.query` with `elysia/websocket`).
+  - Normalized Elysia 2 `ValidationError` (`422` Problem JSON) and `ParseError` to `{ error: string }` (`400`) and ensured unknown `/api/*` paths always return `404` JSON across all HTTP methods instead of SPA HTML.
+  - Updated reminder trigger API and UI labels (`StandupView`, `RemindersTeamView`) to accurately report in-app audit log recording rather than claiming external delivery.
+
+### Fixed & Hardened
+- **Corrupt Workspace Recovery Mode**: `createFileWorkspaceStore` preserves malformed `.data/workspace.json` files untouched on disk and enters read-only recovery mode (`503` `{ error, recoveryMode: true }`) surfaced in `App.tsx`.
+- **Strict Calendar Date Validation**: `isValidIsoDate` rejects impossible dates (`2026-02-31`, `2025-02-29`) across standups, carry-over, task creation/editing, draft publishing, and velocity analysis before mutating state.
+- **WebSocket Authentication & Disconnect Cleanup**: Added pre-upgrade `Origin` checks and `jose` JWKS Firebase ID token verification on both `/ws/live-interview` and `/ws/live-transcribe` (with Firebase ID tokens sent from `StandupLiveView`), plus `LiveSessionTracker` cleanup across disconnect-before-ready, disconnect-during-stream, and reconnect.
+- **Automated Backend & WebSocket Tests**: Added `src/server/app.test.ts` (Bun test suite) and calendar date assertions in `src/utils/standupLogic.test.ts`; documented architecture in `docs/adr/0002-elysia2-bun-eden-migration.md`.
+
 ## [1.0.7] - 2026-12-04
 
 ### Added

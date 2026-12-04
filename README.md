@@ -37,11 +37,11 @@ Collaborative remote standup workspace combining daily check-ins, sprint task pr
 
 ## Tech Stack
 
-- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide icons, Motion
-- **Backend**: Node.js, Express (`server.ts`), WebSockets (`ws`), JSON workspace store (`.data/workspace.json`)
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, `@elysia/eden` (`2.0.0-rc.1` Eden Treaty typed client), Lucide icons, Motion
+- **Backend**: Bun `1.4.5`, Elysia `2.0.0-rc.7` (`server.ts` + `src/server/*`), Elysia native `.ws()` (`elysia/websocket`), `@elysia/static` (`2.0.0-rc.0`), JSON workspace store (`.data/workspace.json`) with read-only recovery mode
 - **AI Orchestration**: Server-side `@google/genai` SDK (`gemini-4-hydrogen`, `gemini-3.1-flash-lite`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.8-live`, `gemini-3.5-transcribe`, `gemini-3.5-transcribe-live`)
-- **Google Workspace Auth**: Client-side Firebase Authentication (`firebase/auth`) with in-memory OAuth Bearer tokens for Google Tasks and Google Meet
-- **Testing**: Built-in Node test runner via `tsx --test`
+- **Authentication & Security**: Client-side Firebase Authentication (`firebase/auth`) with in-memory Google Workspace OAuth Bearer tokens + server-side `jose` JWKS Firebase ID token & Origin verification on Gemini Live WebSockets
+- **Testing**: Bun test runner (`bun test`) covering pure domain logic and live Elysia 2 HTTP / Eden Treaty / mock-Gemini WebSocket suites
 
 ---
 
@@ -49,18 +49,25 @@ Collaborative remote standup workspace combining daily check-ins, sprint task pr
 
 ```text
 .
-├── server.ts                          # Express API + WebSocket bridges (/ws/live-interview, /ws/live-transcribe)
+├── server.ts                          # Bun + Elysia 2 entrypoint (Vite dev bridge / @elysia/static prod server)
 ├── src/
-│   ├── App.tsx                        # Main workspace shell, theme & navigation state
+│   ├── App.tsx                        # Main workspace shell, recovery-mode error view, theme & navigation state
+│   ├── server/
+│   │   ├── app.ts                     # Elysia 2 API & native .ws() router exporting typed App contract
+│   │   ├── store.ts                   # Workspace JSON persistence & read-only corruption recovery mode
+│   │   ├── geminiService.ts           # Server-side @google/genai REST & Live v1beta adapters
+│   │   ├── wsAuth.ts                  # Origin & Firebase JWKS ID token verifier for WebSockets
+│   │   └── app.test.ts                # API contract, regression, and mock-Gemini WebSocket disconnect tests
 │   ├── components/                    # Views (Standup, Tasks, Reports, Standup Live, AI Coach, Reminders, Floating Assistant)
 │   ├── hooks/                         # Shared multi-turn AI chat hook
-│   ├── services/                      # Workspace API client & Firebase/Google Workspace OAuth helpers
+│   ├── services/                      # Eden Treaty typed API/WS client (workspaceApi.ts) & Google Workspace OAuth helpers
 │   ├── utils/                         # Pure domain logic & unit tests (standupLogic.ts / standupLogic.test.ts)
 │   └── data/                          # Seed workspace fixtures
 ├── docs/
 │   ├── adr/                           # Architecture Decision Records
 │   └── screenshots/                   # App UI screenshots referenced in this README
 ├── .env.example                       # Environment variable template
+├── bun.lock                           # Pinned Bun lockfile
 └── CHANGELOG.md                       # Version history
 ```
 
@@ -70,9 +77,9 @@ Collaborative remote standup workspace combining daily check-ins, sprint task pr
 
 ### Prerequisites
 
-- Node.js 20+
+- **Bun 1.4.5** (`bun --version`)
 - A Gemini API key (`GEMINI_API_KEY`) configured in your environment or AI Studio Secrets
-- *(Optional)* Google Workspace OAuth enabled in `firebase-applet-config.json` for Google Tasks and Google Meet sync
+- Google Sign-In enabled in `firebase-applet-config.json` (used for Google Tasks, Google Meet, and Gemini Live WebSocket authentication)
 
 ### Environment Variables
 
@@ -83,22 +90,22 @@ GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
 APP_URL="http://localhost:3000"
 ```
 
-> Never expose `GEMINI_API_KEY` in client-side code. All Gemini REST and Live WebSocket calls run exclusively through `server.ts`.
+> Never expose `GEMINI_API_KEY` in client-side code. All Gemini REST and Live WebSocket calls run exclusively through the Elysia 2 server (`src/server/*`).
 
 ### Install & Run
 
 ```bash
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
-The app runs on `http://localhost:3000` (Express API + Vite middleware in development).
+The app runs on `http://localhost:3000` (Elysia 2 API & native WebSockets + Vite dev bridge).
 
 ### Production Build & Start
 
 ```bash
-npm run build
-npm start
+bun run build
+bun run start
 ```
 
 ---
@@ -106,7 +113,7 @@ npm start
 ## Verification Commands
 
 ```bash
-npm test      # Run unit tests (src/utils/standupLogic.test.ts)
-npm run lint  # Run TypeScript type checks (tsc --noEmit)
-npm run build # Build production client bundle
+bun test      # Run unit + Elysia 2 API/WebSocket tests (src/utils/standupLogic.test.ts, src/server/app.test.ts)
+bun run lint  # Run TypeScript type checks (tsc --noEmit)
+bun run build # Build production client bundle
 ```

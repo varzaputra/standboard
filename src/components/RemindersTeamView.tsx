@@ -135,8 +135,10 @@ export const RemindersTeamView: React.FC<RemindersTeamViewProps> = ({
           ? missingMemberNames
           : activeMembers.map((m) => m.name);
       await onSendReminderNow(targets, customPrompt);
-      setSentNotice(`Sent daily standup reminder to ${targets.length} member(s).`);
-      setTimeout(() => setSentNotice(null), 3500);
+      setSentNotice(
+        `Reminder recorded in audit log for ${targets.length} member(s) (in-app workspace log).`
+      );
+      setTimeout(() => setSentNotice(null), 4000);
     } finally {
       setSendingNow(false);
     }
@@ -334,10 +336,10 @@ export const RemindersTeamView: React.FC<RemindersTeamViewProps> = ({
               >
                 <Send className="h-3.5 w-3.5" />
                 {sendingNow
-                  ? 'Sending...'
+                  ? 'Logging...'
                   : missingMemberNames.length > 0
-                  ? `Nudge Pending (${missingMemberNames.length})`
-                  : 'Send Reminder to Team'}
+                  ? `Log Reminder for Pending (${missingMemberNames.length})`
+                  : 'Log Reminder for Team'}
               </button>
 
               <button

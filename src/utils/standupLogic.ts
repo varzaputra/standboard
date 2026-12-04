@@ -21,6 +21,22 @@ const DAY_NAMES_LONG = [
   'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
 ];
 
+export function isValidIsoDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return false;
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 export function parseIsoDate(dateStr: string): Date {
   const [y, m, d] = dateStr.split('-').map(Number);
   return new Date(Date.UTC(y, (m || 1) - 1, d || 1));
@@ -307,8 +323,8 @@ export function validateTaskInput(input: {
   if (!input.project.trim()) {
     return { valid: false, error: 'Project name is required.' };
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dueDate)) {
-    return { valid: false, error: 'Due date must be a valid YYYY-MM-DD date.' };
+  if (!isValidIsoDate(input.dueDate)) {
+    return { valid: false, error: 'Due date must be a valid YYYY-MM-DD calendar date.' };
   }
   if (!input.assigneeId.trim()) {
     return { valid: false, error: 'Select an assignee for this task.' };

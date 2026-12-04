@@ -14,7 +14,7 @@ import type {
   WorkspaceState,
 } from './types/standup';
 import { getDailyMetrics, getMissingMembers } from './utils/standupLogic';
-import { workspaceApi } from './services/workspaceApi';
+import { WorkspaceApiError, workspaceApi } from './services/workspaceApi';
 import {
   createGoogleMeetSpace,
   createGoogleTask,
@@ -46,6 +46,7 @@ export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadRecoveryMode, setLoadRecoveryMode] = useState(false);
 
   const [activeNav, setActiveNav] = useState<NavSection>('standup');
   const [activeDivisionId, setActiveDivisionId] = useState<DivisionId>('engineering');
@@ -80,10 +81,14 @@ export default function App() {
   const loadWorkspaceData = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
+    setLoadRecoveryMode(false);
     try {
       const data = await workspaceApi.fetchWorkspace();
       setWorkspace(data);
     } catch (err) {
+      if (err instanceof WorkspaceApiError && err.recoveryMode) {
+        setLoadRecoveryMode(true);
+      }
       setLoadError(
         err instanceof Error ? err.message : 'Unable to load workspace data.'
       );
@@ -377,13 +382,25 @@ export default function App() {
   if (loadError || !workspace || !activeDivision) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F6F5F0] p-6">
-        <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 text-center">
+        <div
+          role="alert"
+          className={`w-full max-w-md rounded-2xl border bg-white p-6 text-center ${
+            loadRecoveryMode ? 'border-amber-300' : 'border-red-200'
+          }`}
+        >
           <h1 className="text-lg font-bold text-[#17211D]">
-            Could not load StandBoard
+            {loadRecoveryMode
+              ? 'Workspace Recovery Mode'
+              : 'Could not load StandBoard'}
           </h1>
           <p className="mt-2 text-sm text-[#5D6B65]">
             {loadError || 'Workspace state is unavailable.'}
           </p>
+          {loadRecoveryMode && (
+            <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Your existing <code className="font-mono">.data/workspace.json</code> file was preserved untouched so no team data is lost.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => void loadWorkspaceData()}

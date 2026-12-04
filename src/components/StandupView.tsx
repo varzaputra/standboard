@@ -727,8 +727,8 @@ export const StandupView: React.FC<StandupViewProps> = ({
                 >
                   <BellRing className="h-3.5 w-3.5" />
                   {reminderSentNotice
-                    ? 'Reminder Sent & Logged'
-                    : `Send Daily Reminder (${missingMembers.length})`}
+                    ? 'Reminder Logged'
+                    : `Log Daily Reminder (${missingMembers.length})`}
                 </button>
               </div>
             )}

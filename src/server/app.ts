@@ -1,0 +1,1592 @@
+import crypto from 'crypto';
+import { Elysia, NotFound, ParseError, t, ValidationError } from 'elysia';
+import { websocket } from 'elysia/websocket';
+import {
+  extractErrorMessage,
+  isValidIsoDate,
+  isValidMeetUrl,
+  normalizeInterviewLanguage,
+  validateStandupInput,
+  validateTaskInput,
+} from '../utils/standupLogic';
+import type {
+  DivisionId,
+  LiveDraftActivity,
+  LiveSessionMessage,
+  MeetSpaceRecord,
+  ReminderConfig,
+  ReminderLog,
+  StandupEntry,
+  TaskItem,
+  TaskPriority,
+  TaskStatus,
+} from '../types/standup';
+import {
+  createMemoryWorkspaceStore,
+  WorkspaceRecoveryError,
+  type WorkspaceStore,
+} from './store';
+import { createGeminiService, type GeminiService, type LiveSessionLike } from './geminiService';
+import { createDefaultWsAuthVerifier, type WsAuthVerifier } from './wsAuth';
+
+const ALLOWED_DIVISIONS = new Set<DivisionId>(['engineering', 'm2mpd', 'design']);
+const ALLOWED_CHAT_MODELS = new Set([
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+]);
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/mp3',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/aac',
+]);
+const ALLOWED_TASK_STATUSES = new Set<TaskStatus>(['todo', 'in_progress', 'blocked', 'done']);
+const ALLOWED_TASK_PRIORITIES = new Set<TaskPriority>(['low', 'medium', 'high']);
+const ALLOWED_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
+
+const DivisionIdSchema = t.Union([
+  t.Literal('engineering'),
+  t.Literal('m2mpd'),
+  t.Literal('design'),
+]);
+
+const TaskStatusSchema = t.Union([
+  t.Literal('todo'),
+  t.Literal('in_progress'),
+  t.Literal('blocked'),
+  t.Literal('done'),
+]);
+
+const TaskPrioritySchema = t.Union([
+  t.Literal('low'),
+  t.Literal('medium'),
+  t.Literal('high'),
+]);
+
+function cleanString(value: unknown, maxLen = 500): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLen);
+}
+
+function formatCurrentTimeShort(): string {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function formatElysiaValidationError(err: unknown): string {
+  if (typeof err === 'object' && err !== null) {
+    const verr = err as {
+      customError?: unknown;
+      all?: Array<{ path?: string; message?: string; summary?: string }>;
+      message?: string;
+    };
+    if (typeof verr.customError === 'string' && verr.customError.trim()) {
+      return verr.customError.trim();
+    }
+    const first = Array.isArray(verr.all) ? verr.all[0] : undefined;
+    if (first) {
+      const msg = first.summary || first.message;
+      const field = first.path ? first.path.replace(/^\//, '') : '';
+      if (msg && field) return `Invalid ${field}: ${msg}`;
+      if (msg) return msg;
+    }
+    if (typeof verr.message === 'string' && verr.message.trim()) {
+      const firstLine = verr.message.split('\n')[0]?.trim();
+      if (firstLine && !firstLine.startsWith('{')) {
+        return firstLine;
+      }
+    }
+  }
+  return 'Invalid request payload.';
+}
+
+export interface LiveSessionTracker {
+  activeCount: () => number;
+  closeAll: () => void;
+}
+
+const appSessionTrackers = new WeakMap<object, LiveSessionTracker>();
+
+export function getLiveSessionTracker(app: object): LiveSessionTracker | undefined {
+  return appSessionTrackers.get(app);
+}
+
+export interface StandBoardServerDeps {
+  store: WorkspaceStore;
+  gemini: GeminiService;
+  verifyWsAuth: WsAuthVerifier;
+}
+
+interface WsSessionSlot {
+  id: string;
+  closed: boolean;
+  ready: boolean;
+  upstream: LiveSessionLike | null;
+  sendSafe: (payload: Record<string, unknown>) => void;
+  closeUpstream: () => void;
+}
+
+export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>) {
+  const store = partialDeps?.store ?? createMemoryWorkspaceStore();
+  const gemini = partialDeps?.gemini ?? createGeminiService();
+  const verifyWsAuth = partialDeps?.verifyWsAuth ?? createDefaultWsAuthVerifier();
+
+  // Track active upstream Gemini Live sessions across both WS routes
+  // so disconnect-before-ready, disconnect-during-stream, and reconnect
+  // never leave zombie or duplicate upstream sessions.
+  const activeSessions = new Map<string, WsSessionSlot>();
+  const wsSlots = new WeakMap<object, WsSessionSlot>();
+
+  const sessionTracker: LiveSessionTracker = {
+    activeCount: () => activeSessions.size,
+    closeAll: () => {
+      for (const slot of activeSessions.values()) {
+        slot.closeUpstream();
+      }
+      activeSessions.clear();
+    },
+  };
+
+  function cleanupSlot(slot: WsSessionSlot) {
+    slot.closed = true;
+    slot.closeUpstream();
+    activeSessions.delete(slot.id);
+  }
+
+  const app = new Elysia()
+    .use(
+      websocket({
+        idleTimeout: 120,
+        maxPayloadLength: 2 * 1024 * 1024,
+      })
+    )
+    .onError('global', ({ error, path, set }) => {
+      if (error instanceof WorkspaceRecoveryError) {
+        set.status = 503;
+        return {
+          error: error.message,
+          recoveryMode: true,
+        };
+      }
+
+      const rawCode =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code ?? '').toLowerCase()
+          : '';
+
+      if (
+        error instanceof ValidationError ||
+        rawCode === 'validation' ||
+        (typeof error === 'object' &&
+          error !== null &&
+          (error as { '~verr'?: boolean })['~verr'] === true)
+      ) {
+        set.status = 400;
+        return {
+          error: formatElysiaValidationError(error),
+        };
+      }
+
+      if (error instanceof ParseError || rawCode === 'parse') {
+        set.status = 400;
+        return {
+          error: 'Malformed JSON request body.',
+        };
+      }
+
+      if (error instanceof NotFound || rawCode === 'not-found' || rawCode === 'not_found') {
+        set.status = 404;
+        if (path.startsWith('/api')) {
+          return { error: 'API route not found.' };
+        }
+        return { error: 'Not found.' };
+      }
+
+      console.error('Server error:', error);
+      set.status = 500;
+      return {
+        error: extractErrorMessage(error, 'Internal server error.'),
+      };
+    })
+    .group('/api', (api) =>
+      api
+        .get('/health', () => {
+          const recovery = store.getRecoveryStatus();
+          return {
+            ok: !recovery.recoveryMode,
+            recoveryMode: recovery.recoveryMode,
+          };
+        })
+
+        .get('/workspace', ({ set }) => {
+          const recovery = store.getRecoveryStatus();
+          if (recovery.recoveryMode) {
+            set.status = 503;
+            return {
+              error:
+                recovery.reason ||
+                'Workspace storage is in recovery mode and cannot be overwritten.',
+              recoveryMode: true,
+            };
+          }
+          return store.getState();
+        })
+
+        .post(
+          '/standups',
+          {
+            body: t.Object({
+              memberId: t.String(),
+              divisionId: DivisionIdSchema,
+              date: t.String(),
+              plans: t.Array(t.Union([t.String(), t.Object({ text: t.Optional(t.String()) })])),
+              completed: t.Array(
+                t.Union([t.String(), t.Object({ text: t.Optional(t.String()) })])
+              ),
+              blockers: t.Array(
+                t.Union([t.String(), t.Object({ text: t.Optional(t.String()) })])
+              ),
+              mood: t.Optional(t.String()),
+              source: t.Optional(t.String()),
+            }),
+          },
+          ({ body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const memberId = cleanString(body.memberId, 80);
+            const divisionId = cleanString(body.divisionId, 40) as DivisionId;
+            const date = cleanString(body.date, 20);
+            const mood = cleanString(body.mood, 20) || 'focused';
+            const source = cleanString(body.source, 20) || 'manual';
+
+            if (!ALLOWED_DIVISIONS.has(divisionId)) {
+              set.status = 400;
+              return { error: 'Invalid division.' };
+            }
+            if (!isValidIsoDate(date)) {
+              set.status = 400;
+              return { error: 'Invalid calendar date (expected valid YYYY-MM-DD).' };
+            }
+            const member = workspace.members.find((m) => m.id === memberId);
+            if (!member) {
+              set.status = 404;
+              return { error: 'Team member not found.' };
+            }
+
+            const toCleanLines = (arr: Array<string | { text?: string }> | undefined) =>
+              Array.isArray(arr)
+                ? arr
+                    .map((p) =>
+                      cleanString(typeof p === 'string' ? p : p?.text, 400)
+                    )
+                    .filter(Boolean)
+                : [];
+
+            const plansRaw = toCleanLines(body.plans);
+            const completedRaw = toCleanLines(body.completed);
+            const blockersRaw = toCleanLines(body.blockers);
+
+            const check = validateStandupInput({
+              plans: plansRaw,
+              completed: completedRaw,
+              blockers: blockersRaw,
+            });
+            if (!check.valid) {
+              set.status = 400;
+              return { error: check.error || 'Invalid standup payload.' };
+            }
+
+            const existingIndex = workspace.entries.findIndex(
+              (e) =>
+                e.memberId === memberId &&
+                e.divisionId === divisionId &&
+                e.date === date
+            );
+
+            const allowedMoods = new Set(['focused', 'energized', 'blocked', 'steady']);
+            const allowedSources = new Set([
+              'manual',
+              'ai-interview',
+              'transcript',
+              'import',
+            ]);
+
+            const entry: StandupEntry = {
+              id:
+                existingIndex >= 0
+                  ? workspace.entries[existingIndex].id
+                  : `e-${crypto.randomUUID().slice(0, 8)}`,
+              memberId,
+              divisionId,
+              date,
+              plans: plansRaw.map((text, idx) => ({
+                id: `pl-${Date.now()}-${idx}`,
+                text,
+              })),
+              completed: completedRaw.map((text, idx) => ({
+                id: `cp-${Date.now()}-${idx}`,
+                text,
+              })),
+              blockers: blockersRaw.map((text, idx) => ({
+                id: `bl-${Date.now()}-${idx}`,
+                text,
+              })),
+              mood: (allowedMoods.has(mood) ? mood : 'focused') as StandupEntry['mood'],
+              updatedAt: `${formatCurrentTimeShort()} Local`,
+              source: (allowedSources.has(source)
+                ? source
+                : 'manual') as StandupEntry['source'],
+            };
+
+            if (existingIndex >= 0) {
+              workspace.entries[existingIndex] = entry;
+            } else {
+              workspace.entries.push(entry);
+            }
+
+            store.save();
+            return { entry, workspace };
+          }
+        )
+
+        .post(
+          '/standups/carry-over',
+          {
+            body: t.Object({
+              taskId: t.String(),
+              date: t.String(),
+            }),
+          },
+          ({ body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const taskId = cleanString(body.taskId, 80);
+            const date = cleanString(body.date, 20);
+            if (!isValidIsoDate(date)) {
+              set.status = 400;
+              return { error: 'Invalid calendar date (expected valid YYYY-MM-DD).' };
+            }
+
+            const task = workspace.tasks.find((tItem) => tItem.id === taskId);
+            if (!task) {
+              set.status = 404;
+              return { error: 'Task not found.' };
+            }
+
+            const existing = workspace.entries.find(
+              (e) =>
+                e.memberId === task.assigneeId &&
+                e.divisionId === task.divisionId &&
+                e.date === date
+            );
+
+            if (existing) {
+              const alreadyLinked = existing.plans.some(
+                (p) =>
+                  p.linkedTaskId === task.id ||
+                  p.text.toLowerCase() === task.title.toLowerCase()
+              );
+              if (!alreadyLinked) {
+                existing.plans.push({
+                  id: `co-${Date.now()}`,
+                  text: task.title,
+                  linkedTaskId: task.id,
+                  source: 'carryover',
+                });
+                existing.updatedAt = `${formatCurrentTimeShort()} Local`;
+              }
+            } else {
+              workspace.entries.push({
+                id: `e-${crypto.randomUUID().slice(0, 8)}`,
+                memberId: task.assigneeId,
+                divisionId: task.divisionId,
+                date,
+                plans: [
+                  {
+                    id: `co-${Date.now()}`,
+                    text: task.title,
+                    linkedTaskId: task.id,
+                    source: 'carryover',
+                  },
+                ],
+                completed: [],
+                blockers: [],
+                mood: 'focused',
+                updatedAt: `${formatCurrentTimeShort()} Local`,
+                source: 'manual',
+              });
+            }
+
+            store.save();
+            return { workspace };
+          }
+        )
+
+        .post(
+          '/tasks',
+          {
+            body: t.Object({
+              title: t.String(),
+              project: t.String(),
+              divisionId: DivisionIdSchema,
+              assigneeId: t.String(),
+              status: t.Optional(TaskStatusSchema),
+              priority: t.Optional(TaskPrioritySchema),
+              dueDate: t.String(),
+              notes: t.Optional(t.String()),
+              googleTaskId: t.Optional(t.String()),
+              googleTaskListId: t.Optional(t.String()),
+            }),
+          },
+          ({ body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const title = cleanString(body.title, 180);
+            const project = cleanString(body.project, 80);
+            const divisionId = cleanString(body.divisionId, 40) as DivisionId;
+            const assigneeId = cleanString(body.assigneeId, 80);
+            const status = (cleanString(body.status, 20) || 'todo') as TaskStatus;
+            const priority = (cleanString(body.priority, 20) || 'medium') as TaskPriority;
+            const dueDate = cleanString(body.dueDate, 20);
+            const notes = cleanString(body.notes, 1000);
+            const googleTaskId = cleanString(body.googleTaskId, 160) || undefined;
+            const googleTaskListId = cleanString(body.googleTaskListId, 160) || undefined;
+
+            if (!ALLOWED_DIVISIONS.has(divisionId)) {
+              set.status = 400;
+              return { error: 'Invalid division.' };
+            }
+            if (
+              !ALLOWED_TASK_STATUSES.has(status) ||
+              !ALLOWED_TASK_PRIORITIES.has(priority)
+            ) {
+              set.status = 400;
+              return { error: 'Invalid task status or priority.' };
+            }
+
+            const validation = validateTaskInput({ title, project, dueDate, assigneeId });
+            if (!validation.valid) {
+              set.status = 400;
+              return { error: validation.error || 'Invalid task payload.' };
+            }
+
+            const nowIso = new Date().toISOString();
+            const task: TaskItem = {
+              id: `t-${crypto.randomUUID().slice(0, 8)}`,
+              title,
+              project,
+              divisionId,
+              assigneeId,
+              status,
+              priority,
+              dueDate,
+              notes,
+              googleTaskId,
+              googleTaskListId,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+
+            workspace.tasks.unshift(task);
+            store.save();
+            set.status = 201;
+            return { task, workspace };
+          }
+        )
+
+        .patch(
+          '/tasks/:id',
+          {
+            params: t.Object({ id: t.String() }),
+            body: t.Object({
+              title: t.Optional(t.String()),
+              project: t.Optional(t.String()),
+              assigneeId: t.Optional(t.String()),
+              status: t.Optional(TaskStatusSchema),
+              priority: t.Optional(TaskPrioritySchema),
+              dueDate: t.Optional(t.String()),
+              notes: t.Optional(t.String()),
+              googleTaskId: t.Optional(t.String()),
+              googleTaskListId: t.Optional(t.String()),
+            }),
+          },
+          ({ params, body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const id = cleanString(params.id, 80);
+            const task = workspace.tasks.find((tItem) => tItem.id === id);
+            if (!task) {
+              set.status = 404;
+              return { error: 'Task not found.' };
+            }
+
+            if (body.dueDate !== undefined) {
+              const nextDue = cleanString(body.dueDate, 20);
+              if (!isValidIsoDate(nextDue)) {
+                set.status = 400;
+                return { error: 'Due date must be a valid YYYY-MM-DD calendar date.' };
+              }
+              task.dueDate = nextDue;
+            }
+            if (body.title !== undefined) {
+              const nextTitle = cleanString(body.title, 180);
+              if (!nextTitle) {
+                set.status = 400;
+                return { error: 'Task title cannot be empty.' };
+              }
+              task.title = nextTitle;
+            }
+            if (body.project !== undefined) {
+              const nextProject = cleanString(body.project, 80);
+              if (nextProject) task.project = nextProject;
+            }
+            if (body.assigneeId !== undefined) {
+              const nextAssignee = cleanString(body.assigneeId, 80);
+              if (workspace.members.some((m) => m.id === nextAssignee)) {
+                task.assigneeId = nextAssignee;
+              }
+            }
+            if (body.status !== undefined) {
+              const nextStatus = cleanString(body.status, 20) as TaskStatus;
+              if (!ALLOWED_TASK_STATUSES.has(nextStatus)) {
+                set.status = 400;
+                return { error: 'Invalid status.' };
+              }
+              task.status = nextStatus;
+            }
+            if (body.priority !== undefined) {
+              const nextPriority = cleanString(body.priority, 20) as TaskPriority;
+              if (!ALLOWED_TASK_PRIORITIES.has(nextPriority)) {
+                set.status = 400;
+                return { error: 'Invalid priority.' };
+              }
+              task.priority = nextPriority;
+            }
+            if (body.notes !== undefined) {
+              task.notes = cleanString(body.notes, 1000);
+            }
+            if (body.googleTaskId !== undefined) {
+              task.googleTaskId = cleanString(body.googleTaskId, 160) || undefined;
+            }
+            if (body.googleTaskListId !== undefined) {
+              task.googleTaskListId = cleanString(body.googleTaskListId, 160) || undefined;
+            }
+
+            task.updatedAt = new Date().toISOString();
+            store.save();
+            return { task, workspace };
+          }
+        )
+
+        .delete(
+          '/tasks/:id',
+          {
+            params: t.Object({ id: t.String() }),
+          },
+          ({ params, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const id = cleanString(params.id, 80);
+            const before = workspace.tasks.length;
+            workspace.tasks = workspace.tasks.filter((tItem) => tItem.id !== id);
+            if (workspace.tasks.length === before) {
+              set.status = 404;
+              return { error: 'Task not found.' };
+            }
+            store.save();
+            return { workspace };
+          }
+        )
+
+        .post(
+          '/members',
+          {
+            body: t.Object({
+              name: t.String(),
+              role: t.String(),
+              email: t.Optional(t.String()),
+              timezone: t.Optional(t.String()),
+              divisionId: DivisionIdSchema,
+            }),
+          },
+          ({ body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const name = cleanString(body.name, 80);
+            const role = cleanString(body.role, 80);
+            const email = cleanString(body.email, 120);
+            const timezone = cleanString(body.timezone, 60) || 'UTC';
+            const divisionId = cleanString(body.divisionId, 40) as DivisionId;
+
+            if (!name || !role || !ALLOWED_DIVISIONS.has(divisionId)) {
+              set.status = 400;
+              return { error: 'Name, role, and valid division are required.' };
+            }
+
+            const parts = name.split(/\s+/).filter(Boolean);
+            const initials = (
+              parts.length >= 2
+                ? `${parts[0][0]}${parts[parts.length - 1][0]}`
+                : name.slice(0, 2)
+            ).toUpperCase();
+
+            const palettes = [
+              { bg: '#D1FAE5', text: '#065F46' },
+              { bg: '#DBEAFE', text: '#1E40AF' },
+              { bg: '#EDE9FE', text: '#5B21B6' },
+              { bg: '#FEF3C7', text: '#92400E' },
+              { bg: '#FCE7F3', text: '#9D174D' },
+            ];
+            const palette = palettes[workspace.members.length % palettes.length];
+
+            const member = {
+              id: `m-${crypto.randomUUID().slice(0, 8)}`,
+              name,
+              initials,
+              role,
+              divisionId,
+              avatarBg: palette.bg,
+              avatarText: palette.text,
+              email:
+                email ||
+                `${name.toLowerCase().replace(/[^a-z0-9]/g, '.')}@standboard.team`,
+              timezone,
+              active: true,
+            };
+
+            workspace.members.push(member);
+            store.save();
+            set.status = 201;
+            return { member, workspace };
+          }
+        )
+
+        .put(
+          '/reminders/:divisionId',
+          {
+            params: t.Object({ divisionId: DivisionIdSchema }),
+            body: t.Object({
+              enabled: t.Optional(t.Boolean()),
+              time: t.Optional(t.String()),
+              timezone: t.Optional(t.String()),
+              days: t.Optional(t.Array(t.Number())),
+              channel: t.Optional(t.String()),
+              customPrompt: t.Optional(t.String()),
+            }),
+          },
+          ({ params, body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const divisionId = cleanString(params.divisionId, 40) as DivisionId;
+            if (!ALLOWED_DIVISIONS.has(divisionId)) {
+              set.status = 400;
+              return { error: 'Invalid division.' };
+            }
+
+            const time = cleanString(body.time, 10);
+            if (time && !/^\d{2}:\d{2}$/.test(time)) {
+              set.status = 400;
+              return { error: 'Reminder time must be HH:mm format.' };
+            }
+
+            const existing = workspace.reminders.find(
+              (r) => r.divisionId === divisionId
+            );
+            const allowedChannels = new Set([
+              'in-app',
+              'email-digest',
+              'slack-webhook',
+            ]);
+            const nextChannel =
+              body.channel && allowedChannels.has(body.channel)
+                ? (body.channel as ReminderConfig['channel'])
+                : existing?.channel ?? 'in-app';
+
+            const nextDays = Array.isArray(body.days)
+              ? body.days.filter((d) => typeof d === 'number' && d >= 0 && d <= 6)
+              : existing?.days ?? [1, 2, 3, 4, 5];
+
+            if (existing) {
+              if (typeof body.enabled === 'boolean') existing.enabled = body.enabled;
+              if (time) existing.time = time;
+              if (body.timezone) existing.timezone = cleanString(body.timezone, 60);
+              existing.days = nextDays;
+              existing.channel = nextChannel;
+              if (body.customPrompt !== undefined) {
+                existing.customPrompt = cleanString(body.customPrompt, 300);
+              }
+            } else {
+              workspace.reminders.push({
+                id: `rem-${divisionId}`,
+                divisionId,
+                enabled: Boolean(body.enabled ?? true),
+                time: time || '09:00',
+                timezone: cleanString(body.timezone, 60) || 'UTC',
+                days: nextDays,
+                channel: nextChannel,
+                customPrompt:
+                  cleanString(body.customPrompt, 300) ||
+                  'Share your daily standup update.',
+              });
+            }
+
+            store.save();
+            return { workspace };
+          }
+        )
+
+        .post(
+          '/reminders/:divisionId/send',
+          {
+            params: t.Object({ divisionId: DivisionIdSchema }),
+            body: t.Object({
+              recipientNames: t.Optional(t.Array(t.String())),
+              message: t.Optional(t.String()),
+            }),
+          },
+          ({ params, body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const divisionId = cleanString(params.divisionId, 40) as DivisionId;
+            if (!ALLOWED_DIVISIONS.has(divisionId)) {
+              set.status = 400;
+              return { error: 'Invalid division.' };
+            }
+
+            const recipients = Array.isArray(body.recipientNames)
+              ? body.recipientNames.map((n) => cleanString(n, 80)).filter(Boolean)
+              : [];
+            const message =
+              cleanString(body.message, 300) ||
+              'Friendly reminder to submit your daily standup check-in.';
+
+            const config = workspace.reminders.find(
+              (r) => r.divisionId === divisionId
+            );
+            const nowIso = new Date().toISOString();
+            if (config) {
+              config.lastTriggeredAt = nowIso;
+            }
+
+            const targetSummary =
+              recipients.length > 0 ? recipients : ['Pending Team Members'];
+
+            const log: ReminderLog = {
+              id: `rlog-${crypto.randomUUID().slice(0, 8)}`,
+              timestamp: nowIso,
+              divisionId,
+              recipientNames: targetSummary,
+              channel: config?.channel ?? 'in-app',
+              message,
+            };
+
+            workspace.reminderLogs.unshift(log);
+            workspace.reminderLogs = workspace.reminderLogs.slice(0, 30);
+            store.save();
+            return {
+              logged: true,
+              notice: `Reminder recorded in audit log for ${targetSummary.length} member(s) (channel: ${log.channel}; external delivery not dispatched).`,
+              log,
+              workspace,
+            };
+          }
+        )
+
+        .post(
+          '/meet-spaces',
+          {
+            body: t.Object({
+              name: t.Optional(t.String()),
+              meetingUri: t.String(),
+              meetingCode: t.Optional(t.String()),
+              divisionId: DivisionIdSchema,
+              title: t.Optional(t.String()),
+            }),
+          },
+          ({ body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const meetingUri = cleanString(body.meetingUri, 300);
+            const meetingCode = cleanString(body.meetingCode, 60);
+            const name = cleanString(body.name, 120);
+            const title = cleanString(body.title, 120) || 'Daily Standup Video Meet';
+            const divisionId = cleanString(body.divisionId, 40) as DivisionId;
+
+            if (!isValidMeetUrl(meetingUri)) {
+              set.status = 400;
+              return { error: 'Invalid Google Meet URL.' };
+            }
+            if (!ALLOWED_DIVISIONS.has(divisionId)) {
+              set.status = 400;
+              return { error: 'Invalid division.' };
+            }
+
+            const record: MeetSpaceRecord = {
+              id: `meet-${crypto.randomUUID().slice(0, 8)}`,
+              name: name || meetingCode,
+              meetingUri,
+              meetingCode: meetingCode || meetingUri.split('/').pop() || 'standup',
+              createdAt: new Date().toISOString(),
+              divisionId,
+              title,
+            };
+
+            workspace.meetSpaces.unshift(record);
+            workspace.meetSpaces = workspace.meetSpaces.slice(0, 20);
+            store.save();
+            set.status = 201;
+            return { record, workspace };
+          }
+        )
+
+        .post(
+          '/live/messages',
+          {
+            body: t.Object({
+              speakerId: t.Optional(t.String()),
+              speakerName: t.Optional(t.String()),
+              role: t.Optional(t.String()),
+              text: t.String(),
+            }),
+          },
+          ({ body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const text = cleanString(body.text, 1500);
+            const speakerId = cleanString(body.speakerId, 80) || 'member';
+            const speakerName = cleanString(body.speakerName, 80) || 'Team Member';
+            const role =
+              body.role === 'ai-interviewer' || body.role === 'transcript'
+                ? body.role
+                : 'member';
+
+            if (!text) {
+              set.status = 400;
+              return { error: 'Message text is required.' };
+            }
+
+            const msg: LiveSessionMessage = {
+              id: `lm-${crypto.randomUUID().slice(0, 8)}`,
+              speakerId,
+              speakerName,
+              role,
+              text,
+              timestamp: formatCurrentTimeShort(),
+            };
+            workspace.liveMessages.push(msg);
+            workspace.liveMessages = workspace.liveMessages.slice(-80);
+            store.save();
+            set.status = 201;
+            return { message: msg, workspace };
+          }
+        )
+
+        .post(
+          '/live/drafts',
+          {
+            body: t.Union([
+              t.Object({
+                memberId: t.String(),
+                category: t.String(),
+                text: t.String(),
+                source: t.Optional(t.String()),
+              }),
+              t.Object({
+                drafts: t.Array(
+                  t.Object({
+                    memberId: t.String(),
+                    category: t.String(),
+                    text: t.String(),
+                    source: t.Optional(t.String()),
+                  })
+                ),
+              }),
+            ]),
+          },
+          ({ body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const draftsInput =
+              'drafts' in body && Array.isArray(body.drafts) ? body.drafts : [body];
+            const added: LiveDraftActivity[] = [];
+
+            for (const raw of draftsInput) {
+              const item = raw as {
+                text?: unknown;
+                memberId?: unknown;
+                category?: unknown;
+                source?: unknown;
+              };
+              const text = cleanString(item?.text, 400);
+              const memberId = cleanString(item?.memberId, 80);
+              const category =
+                item?.category === 'completed' || item?.category === 'blocker'
+                  ? item.category
+                  : 'plan';
+              const source = item?.source === 'ai-extract' ? 'ai-extract' : 'manual';
+              if (text && memberId) {
+                const draft: LiveDraftActivity = {
+                  id: `ld-${crypto.randomUUID().slice(0, 8)}`,
+                  memberId,
+                  category,
+                  text,
+                  selected: true,
+                  source,
+                };
+                workspace.liveDrafts.push(draft);
+                added.push(draft);
+              }
+            }
+
+            store.save();
+            set.status = 201;
+            return { drafts: added, workspace };
+          }
+        )
+
+        .patch(
+          '/live/drafts/:id',
+          {
+            params: t.Object({ id: t.String() }),
+            body: t.Object({
+              selected: t.Optional(t.Boolean()),
+              text: t.Optional(t.String()),
+            }),
+          },
+          ({ params, body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const id = cleanString(params.id, 80);
+            const draft = workspace.liveDrafts.find((d) => d.id === id);
+            if (!draft) {
+              set.status = 404;
+              return { error: 'Draft not found.' };
+            }
+            if (typeof body.selected === 'boolean') {
+              draft.selected = body.selected;
+            }
+            if (typeof body.text === 'string' && body.text.trim()) {
+              draft.text = cleanString(body.text, 400);
+            }
+            store.save();
+            return { draft, workspace };
+          }
+        )
+
+        .post(
+          '/live/publish',
+          {
+            body: t.Object({
+              divisionId: DivisionIdSchema,
+              date: t.String(),
+            }),
+          },
+          ({ body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const divisionId = cleanString(body.divisionId, 40) as DivisionId;
+            const date = cleanString(body.date, 20);
+            if (!ALLOWED_DIVISIONS.has(divisionId) || !isValidIsoDate(date)) {
+              set.status = 400;
+              return { error: 'Invalid division or calendar date.' };
+            }
+
+            const selectedDrafts = workspace.liveDrafts.filter((d) => d.selected);
+            if (selectedDrafts.length === 0) {
+              set.status = 400;
+              return { error: 'Select at least one draft activity to publish.' };
+            }
+
+            const byMember = new Map<string, LiveDraftActivity[]>();
+            for (const draft of selectedDrafts) {
+              const list = byMember.get(draft.memberId) ?? [];
+              list.push(draft);
+              byMember.set(draft.memberId, list);
+            }
+
+            for (const [memberId, items] of byMember.entries()) {
+              let entry = workspace.entries.find(
+                (e) =>
+                  e.memberId === memberId &&
+                  e.divisionId === divisionId &&
+                  e.date === date
+              );
+              if (!entry) {
+                entry = {
+                  id: `e-${crypto.randomUUID().slice(0, 8)}`,
+                  memberId,
+                  divisionId,
+                  date,
+                  plans: [],
+                  completed: [],
+                  blockers: [],
+                  mood: 'focused',
+                  updatedAt: `${formatCurrentTimeShort()} Local`,
+                  source: 'ai-interview',
+                };
+                workspace.entries.push(entry);
+              }
+
+              for (const item of items) {
+                const standupItem = {
+                  id: `pub-${crypto.randomUUID().slice(0, 6)}`,
+                  text: item.text,
+                  source: 'ai-interview' as const,
+                };
+                if (item.category === 'plan') entry.plans.push(standupItem);
+                else if (item.category === 'completed') entry.completed.push(standupItem);
+                else entry.blockers.push(standupItem);
+              }
+              entry.updatedAt = `${formatCurrentTimeShort()} Local`;
+              entry.source = 'ai-interview';
+            }
+
+            workspace.liveDrafts = workspace.liveDrafts.filter((d) => !d.selected);
+            store.save();
+            return { publishedCount: selectedDrafts.length, workspace };
+          }
+        )
+
+        .post(
+          '/ai/chat',
+          {
+            body: t.Object({
+              message: t.String(),
+              model: t.Optional(t.String()),
+              highThinking: t.Optional(t.Boolean()),
+              rolePersona: t.Optional(t.String()),
+              divisionId: t.Optional(DivisionIdSchema),
+              history: t.Optional(
+                t.Array(
+                  t.Object({
+                    role: t.Union([t.Literal('user'), t.Literal('model')]),
+                    text: t.String(),
+                  })
+                )
+              ),
+            }),
+          },
+          async ({ body, set }) => {
+            const workspace = store.getState();
+            const message = cleanString(body.message, 4000);
+            if (!message) {
+              set.status = 400;
+              return { error: 'Message cannot be empty.' };
+            }
+
+            const highThinking = Boolean(body.highThinking);
+            const requestedModel = cleanString(body.model, 60);
+            const model = highThinking
+              ? 'gemini-4-carbon'
+              : ALLOWED_CHAT_MODELS.has(requestedModel)
+              ? requestedModel
+              : 'gemini-4-hydrogen';
+
+            const rolePersona = cleanString(body.rolePersona, 60) || 'scrum-coach';
+            const divisionId = (cleanString(body.divisionId, 40) ||
+              'engineering') as DivisionId;
+            const division = workspace.divisions.find((d) => d.id === divisionId);
+            const divMembers = workspace.members.filter(
+              (m) => m.divisionId === divisionId && m.active
+            );
+            const divTasks = workspace.tasks.filter((tItem) => tItem.divisionId === divisionId);
+            const recentEntries = workspace.entries
+              .filter((e) => e.divisionId === divisionId)
+              .slice(-15);
+
+            const history = Array.isArray(body.history)
+              ? body.history
+                  .slice(-16)
+                  .filter(
+                    (h): h is { role: 'user' | 'model'; text: string } =>
+                      (h.role === 'user' || h.role === 'model') &&
+                      typeof h.text === 'string' &&
+                      h.text.trim().length > 0
+                  )
+              : [];
+
+            try {
+              return await gemini.chat({
+                message,
+                model,
+                highThinking,
+                rolePersona,
+                divisionId,
+                division,
+                members: divMembers,
+                tasks: divTasks,
+                recentEntries,
+                history,
+              });
+            } catch (err) {
+              set.status = 500;
+              return {
+                error: extractErrorMessage(err, 'Failed to generate AI response.'),
+              };
+            }
+          }
+        )
+
+        .post(
+          '/ai/velocity-analysis',
+          {
+            body: t.Object({
+              divisionId: t.Optional(DivisionIdSchema),
+              date: t.Optional(t.String()),
+            }),
+          },
+          async ({ body, set }) => {
+            const workspace = store.getState();
+            const divisionId = (cleanString(body.divisionId, 40) ||
+              'engineering') as DivisionId;
+            const date = cleanString(body.date, 20) || '2026-12-03';
+            if (!isValidIsoDate(date)) {
+              set.status = 400;
+              return { error: 'Invalid calendar date (expected valid YYYY-MM-DD).' };
+            }
+
+            const division = workspace.divisions.find((d) => d.id === divisionId);
+            const members = workspace.members.filter(
+              (m) => m.divisionId === divisionId && m.active
+            );
+            const entries = workspace.entries.filter((e) => e.divisionId === divisionId);
+            const tasks = workspace.tasks.filter((tItem) => tItem.divisionId === divisionId);
+
+            try {
+              return await gemini.velocityAnalysis({
+                divisionName: division?.name ?? divisionId,
+                date,
+                members,
+                entries,
+                tasks,
+              });
+            } catch (err) {
+              set.status = 500;
+              return {
+                error: extractErrorMessage(
+                  err,
+                  'Failed to run deep velocity analysis.'
+                ),
+              };
+            }
+          }
+        )
+
+        .post(
+          '/ai/extract-standup',
+          {
+            body: t.Object({
+              divisionId: t.Optional(DivisionIdSchema),
+              transcript: t.Optional(t.String()),
+            }),
+          },
+          async ({ body, set }) => {
+            store.assertWritable();
+            const workspace = store.getState();
+
+            const divisionId = (cleanString(body.divisionId, 40) ||
+              'engineering') as DivisionId;
+            const transcriptText = cleanString(body.transcript, 12000);
+            const members = workspace.members.filter(
+              (m) => m.divisionId === divisionId && m.active
+            );
+
+            const sourceText =
+              transcriptText ||
+              workspace.liveMessages
+                .map((m) => `${m.speakerName}: ${m.text}`)
+                .join('\n');
+
+            if (!sourceText.trim()) {
+              set.status = 400;
+              return { error: 'No transcript or conversation messages to extract from.' };
+            }
+
+            try {
+              const parsed = await gemini.extractStandup({ members, sourceText });
+              const validMemberIds = new Set(members.map((m) => m.id));
+              const fallbackMemberId = members[0]?.id ?? 'm-elena';
+              const extracted: LiveDraftActivity[] = [];
+
+              for (const item of parsed.slice(0, 20)) {
+                const text = cleanString(item.text, 400);
+                if (!text) continue;
+                const memberId = validMemberIds.has(item.memberId)
+                  ? item.memberId
+                  : fallbackMemberId;
+                const category =
+                  item.category === 'completed' || item.category === 'blocker'
+                    ? item.category
+                    : 'plan';
+
+                const draft: LiveDraftActivity = {
+                  id: `ld-${crypto.randomUUID().slice(0, 8)}`,
+                  memberId,
+                  category,
+                  text,
+                  selected: true,
+                  source: 'ai-extract',
+                };
+                workspace.liveDrafts.push(draft);
+                extracted.push(draft);
+              }
+
+              store.save();
+              return { extracted, workspace };
+            } catch (err) {
+              set.status = 500;
+              return {
+                error: extractErrorMessage(err, 'Failed to extract standup items.'),
+              };
+            }
+          }
+        )
+
+        .post(
+          '/ai/transcribe',
+          {
+            body: t.Object({
+              audioBase64: t.String(),
+              mimeType: t.String(),
+            }),
+          },
+          async ({ body, set }) => {
+            const audioBase64 = cleanString(body.audioBase64, 18_500_000);
+            const mimeType = cleanString(body.mimeType, 60).toLowerCase();
+
+            if (!audioBase64) {
+              set.status = 400;
+              return { error: 'Audio data is required.' };
+            }
+            if (audioBase64.length > 18_000_000) {
+              set.status = 413;
+              return { error: 'Audio file is too large (max ~12MB).' };
+            }
+            const normalizedMime = mimeType.split(';')[0].trim();
+            if (!ALLOWED_AUDIO_MIMES.has(normalizedMime)) {
+              set.status = 400;
+              return {
+                error: 'Unsupported audio format. Upload MP3, WAV, WEBM, OGG, or M4A.',
+              };
+            }
+
+            try {
+              return await gemini.transcribeAudio({
+                audioBase64,
+                mimeType: normalizedMime,
+              });
+            } catch (err) {
+              set.status = 500;
+              return {
+                error: extractErrorMessage(err, 'Failed to transcribe audio file.'),
+              };
+            }
+          }
+        )
+
+        // Ensure unknown /api/* endpoints always return 404 JSON, never SPA HTML.
+        .get('/*', ({ set }) => {
+          set.status = 404;
+          return { error: 'API route not found.' };
+        })
+        .post('/*', ({ set }) => {
+          set.status = 404;
+          return { error: 'API route not found.' };
+        })
+        .put('/*', ({ set }) => {
+          set.status = 404;
+          return { error: 'API route not found.' };
+        })
+        .patch('/*', ({ set }) => {
+          set.status = 404;
+          return { error: 'API route not found.' };
+        })
+        .delete('/*', ({ set }) => {
+          set.status = 404;
+          return { error: 'API route not found.' };
+        })
+        .all('/*', ({ set }) => {
+          set.status = 404;
+          return { error: 'API route not found.' };
+        })
+    )
+
+    // Elysia 2 Native WebSocket 1: Real-Time AI Standup Voice Interviewer (gemini-3.8-live)
+    .ws('/ws/live-interview', {
+      query: t.Object({
+        memberName: t.Optional(t.String()),
+        divisionName: t.Optional(t.String()),
+        voice: t.Optional(t.String()),
+        language: t.Optional(t.String()),
+        token: t.Optional(t.String()),
+      }),
+      body: t.Object({
+        audio: t.Optional(t.String()),
+        text: t.Optional(t.String()),
+      }),
+      async beforeHandle({ request, query, set }) {
+        const authResult = await verifyWsAuth({
+          originHeader: request.headers.get('origin'),
+          hostHeader: request.headers.get('host'),
+          token: query.token,
+        });
+        if (!authResult.authorized) {
+          set.status = authResult.status ?? 401;
+          return {
+            error:
+              authResult.error ||
+              'Unauthorized to open Gemini Live voice interview.',
+          };
+        }
+      },
+      async open(ws) {
+        const memberName = cleanString(ws.query.memberName, 80) || 'Team Member';
+        const divisionName =
+          cleanString(ws.query.divisionName, 80) || 'Product & Engineering';
+        const rawVoice = cleanString(ws.query.voice, 20) || 'Zephyr';
+        const selectedVoice = ALLOWED_VOICES.has(rawVoice) ? rawVoice : 'Zephyr';
+        const language = normalizeInterviewLanguage(ws.query.language);
+
+        const slotId = crypto.randomUUID();
+        const slot: WsSessionSlot = {
+          id: slotId,
+          closed: false,
+          ready: false,
+          upstream: null,
+          sendSafe: (payload) => {
+            if (slot.closed) return;
+            try {
+              ws.send(JSON.stringify(payload));
+            } catch {
+              // ignore socket send error on closing socket
+            }
+          },
+          closeUpstream: () => {
+            const upstream = slot.upstream;
+            slot.upstream = null;
+            if (upstream) {
+              try {
+                upstream.close();
+              } catch {
+                // ignore cleanup error
+              }
+            }
+          },
+        };
+
+        wsSlots.set(ws.raw, slot);
+        activeSessions.set(slotId, slot);
+
+        try {
+          const connected = await gemini.connectLiveInterview({
+            memberName,
+            divisionName,
+            voiceName: selectedVoice,
+            language,
+            callbacks: {
+              onAudio: (audio) => slot.sendSafe({ type: 'audio', audio }),
+              onInputTranscript: (text) =>
+                slot.sendSafe({ type: 'inputTranscript', text }),
+              onOutputTranscript: (text) =>
+                slot.sendSafe({ type: 'outputTranscript', text }),
+              onInterrupted: () => slot.sendSafe({ type: 'interrupted' }),
+              onTurnComplete: () => slot.sendSafe({ type: 'turnComplete' }),
+              onError: (error) => slot.sendSafe({ type: 'error', error }),
+              onClose: () => {
+                slot.sendSafe({ type: 'closed' });
+                activeSessions.delete(slotId);
+              },
+            },
+          });
+
+          if (slot.closed || ws.readyState >= 2) {
+            try {
+              connected.close();
+            } catch {
+              // ignore cleanup
+            }
+            activeSessions.delete(slotId);
+            return;
+          }
+
+          slot.upstream = connected;
+          slot.ready = true;
+          slot.sendSafe({ type: 'ready', model: 'gemini-3.8-live' });
+        } catch (err) {
+          const msg = extractErrorMessage(
+            err,
+            'Could not connect to Gemini Live voice service.'
+          );
+          if (!slot.closed && ws.readyState < 2) {
+            slot.sendSafe({ type: 'error', error: msg });
+            try {
+              ws.close();
+            } catch {
+              // ignore close error
+            }
+          }
+          cleanupSlot(slot);
+        }
+      },
+      message(ws, body) {
+        const slot = wsSlots.get(ws.raw);
+        if (!slot || slot.closed || !slot.upstream) return;
+        if (typeof body.audio === 'string' && body.audio.length > 0) {
+          slot.upstream.sendRealtimeInput({
+            audio: { data: body.audio, mimeType: 'audio/pcm;rate=16000' },
+          });
+        } else if (typeof body.text === 'string' && body.text.trim()) {
+          slot.upstream.sendRealtimeInput({
+            text: body.text.trim().slice(0, 1000),
+          });
+        }
+      },
+      close(ws) {
+        const slot = wsSlots.get(ws.raw);
+        if (slot) {
+          cleanupSlot(slot);
+        }
+      },
+    })
+
+    // Elysia 2 Native WebSocket 2: Real-Time Streaming Audio Transcription (gemini-3.5-transcribe-live)
+    .ws('/ws/live-transcribe', {
+      query: t.Object({
+        token: t.Optional(t.String()),
+      }),
+      body: t.Object({
+        audio: t.Optional(t.String()),
+      }),
+      async beforeHandle({ request, query, set }) {
+        const authResult = await verifyWsAuth({
+          originHeader: request.headers.get('origin'),
+          hostHeader: request.headers.get('host'),
+          token: query.token,
+        });
+        if (!authResult.authorized) {
+          set.status = authResult.status ?? 401;
+          return {
+            error:
+              authResult.error ||
+              'Unauthorized to open live transcription stream.',
+          };
+        }
+      },
+      async open(ws) {
+        const slotId = crypto.randomUUID();
+        const slot: WsSessionSlot = {
+          id: slotId,
+          closed: false,
+          ready: false,
+          upstream: null,
+          sendSafe: (payload) => {
+            if (slot.closed) return;
+            try {
+              ws.send(JSON.stringify(payload));
+            } catch {
+              // ignore socket send error
+            }
+          },
+          closeUpstream: () => {
+            const upstream = slot.upstream;
+            slot.upstream = null;
+            if (upstream) {
+              try {
+                upstream.close();
+              } catch {
+                // ignore cleanup
+              }
+            }
+          },
+        };
+
+        wsSlots.set(ws.raw, slot);
+        activeSessions.set(slotId, slot);
+
+        try {
+          const connected = await gemini.connectLiveTranscribe({
+            callbacks: {
+              onInterim: (text) => slot.sendSafe({ type: 'interim', text }),
+              onFinal: (text) => slot.sendSafe({ type: 'final', text }),
+              onError: (error) => slot.sendSafe({ type: 'error', error }),
+              onClose: () => {
+                slot.sendSafe({ type: 'closed' });
+                activeSessions.delete(slotId);
+              },
+            },
+          });
+
+          if (slot.closed || ws.readyState >= 2) {
+            try {
+              connected.close();
+            } catch {
+              // ignore cleanup
+            }
+            activeSessions.delete(slotId);
+            return;
+          }
+
+          slot.upstream = connected;
+          slot.ready = true;
+          slot.sendSafe({ type: 'ready', model: 'gemini-3.5-transcribe-live' });
+        } catch (err) {
+          const msg = extractErrorMessage(
+            err,
+            'Could not connect to live transcription service.'
+          );
+          if (!slot.closed && ws.readyState < 2) {
+            slot.sendSafe({ type: 'error', error: msg });
+            try {
+              ws.close();
+            } catch {
+              // ignore close error
+            }
+          }
+          cleanupSlot(slot);
+        }
+      },
+      message(ws, body) {
+        const slot = wsSlots.get(ws.raw);
+        if (!slot || slot.closed || !slot.upstream) return;
+        if (typeof body.audio === 'string' && body.audio.length > 0) {
+          slot.upstream.sendRealtimeInput({
+            audio: { data: body.audio, mimeType: 'audio/pcm;rate=16000' },
+          });
+        }
+      },
+      close(ws) {
+        const slot = wsSlots.get(ws.raw);
+        if (slot) {
+          cleanupSlot(slot);
+        }
+      },
+    });
+
+  appSessionTrackers.set(app, sessionTracker);
+
+  return app;
+}
+
+export type App = ReturnType<typeof createStandBoardApp>;

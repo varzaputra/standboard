@@ -18,6 +18,7 @@ import {
   getMissingMembers,
   getMondayOfWeek,
   getWeekDates,
+  isValidIsoDate,
   isValidMeetUrl,
   normalizeInterviewLanguage,
   validateStandupInput,
@@ -108,9 +109,25 @@ test('standup and task input validation reject empty or oversized payloads', () 
     false
   );
   assert.equal(
+    validateTaskInput({ title: 'Valid task', project: 'Core', dueDate: '2026-02-31', assigneeId: 'm-1' }).valid,
+    false
+  );
+  assert.equal(
+    validateTaskInput({ title: 'Valid task', project: 'Core', dueDate: '2025-02-29', assigneeId: 'm-1' }).valid,
+    false
+  );
+  assert.equal(
     validateTaskInput({ title: 'Valid task', project: 'Core', dueDate: '2026-12-05', assigneeId: 'm-1' }).valid,
     true
   );
+
+  assert.equal(isValidIsoDate('2026-12-03'), true);
+  assert.equal(isValidIsoDate('2024-02-29'), true);
+  assert.equal(isValidIsoDate('2025-02-29'), false);
+  assert.equal(isValidIsoDate('2026-02-31'), false);
+  assert.equal(isValidIsoDate('2026-04-31'), false);
+  assert.equal(isValidIsoDate('2026-13-01'), false);
+  assert.equal(isValidIsoDate('2026-12-3'), false);
 });
 
 test('summary formatter and CSV exporter escape formulas and special characters safely', () => {
