@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createSeedWorkspace, DEFAULT_TODAY } from '../data/seedWorkspace';
 import {
   addDays,
+  buildInterviewPromptConfig,
   buildLiveGeminiClientOptions,
   buildStandupCsv,
   computeTaskStats,
@@ -17,6 +18,7 @@ import {
   getMondayOfWeek,
   getWeekDates,
   isValidMeetUrl,
+  normalizeInterviewLanguage,
   validateStandupInput,
   validateTaskInput,
 } from './standupLogic';
@@ -145,4 +147,29 @@ test('extractErrorMessage reads Error, WebSocket ErrorEvent, and string errors c
   assert.equal(extractErrorMessage('Plain failure', 'fallback'), 'Plain failure');
   assert.equal(extractErrorMessage(null, 'fallback'), 'fallback');
 });
+
+test('AI voice interview language normalization and Indonesian/English prompt generation work cleanly', () => {
+  assert.equal(normalizeInterviewLanguage('id'), 'id');
+  assert.equal(normalizeInterviewLanguage('en'), 'en');
+  assert.equal(normalizeInterviewLanguage('auto'), 'auto');
+  assert.equal(normalizeInterviewLanguage('invalid'), 'en');
+  assert.equal(normalizeInterviewLanguage(null), 'en');
+
+  const idPrompt = buildInterviewPromptConfig('Budi', 'Engineering', 'id');
+  assert.ok(idPrompt.systemInstruction.includes('Bahasa Indonesia'));
+  assert.ok(idPrompt.systemInstruction.includes('Budi'));
+  assert.ok(idPrompt.systemInstruction.includes('"kamu"'));
+  assert.ok(idPrompt.openingMessage.includes('santai'));
+
+  const autoPrompt = buildInterviewPromptConfig('Budi', 'Engineering', 'auto');
+  assert.ok(autoPrompt.systemInstruction.includes('Bahasa Indonesia'));
+  assert.ok(autoPrompt.systemInstruction.includes('English'));
+  assert.ok(autoPrompt.systemInstruction.includes('casual'));
+
+  const enPrompt = buildInterviewPromptConfig('Elena', 'Design', 'en');
+  assert.ok(enPrompt.systemInstruction.includes('Elena'));
+  assert.ok(enPrompt.systemInstruction.includes('casual'));
+  assert.ok(enPrompt.openingMessage.includes('casual standup'));
+});
+
 

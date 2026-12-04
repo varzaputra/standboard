@@ -2,6 +2,16 @@
 
 All notable changes to StandBoard are documented in this file.
 
+## [1.0.3] - 2026-12-03
+
+### Changed
+- **Casual AI Voice Interviewer Tone**: Updated the `gemini-3.8-live` interviewer persona and opening prompts across Bahasa Indonesia (using relaxed `kamu`/`aku` instead of formal `Anda`), English, and Auto modes to sound like a friendly, laid-back teammate rather than a formal interviewer.
+
+## [1.0.2] - 2026-12-03
+
+### Added
+- **Bahasa Indonesia AI Voice Interview**: Added a language selector (`Bahasa Indonesia`, `English`, `Auto (ID / EN)`) to the AI Standup Voice Interviewer (`gemini-3.8-live`) with native Bahasa Indonesia interviewer instructions and opening greeting, and updated transcript extraction (`gemini-4-hydrogen`) to preserve the speaker's original language.
+
 ## [1.0.1] - 2026-12-03
 
 ### Fixed

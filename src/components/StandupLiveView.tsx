@@ -25,9 +25,11 @@ import type {
   TeamMember,
 } from '../types/standup';
 import {
+  buildInterviewPromptConfig,
   formatLongDate,
   getActiveDivisionMembers,
   isValidMeetUrl,
+  type InterviewLanguage,
 } from '../utils/standupLogic';
 import {
   fileToBase64,
@@ -75,6 +77,11 @@ interface StandupLiveViewProps {
 }
 
 const VOICES = ['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir'] as const;
+const INTERVIEW_LANGUAGES: ReadonlyArray<{ id: InterviewLanguage; label: string }> = [
+  { id: 'id', label: 'Bahasa Indonesia' },
+  { id: 'en', label: 'English' },
+  { id: 'auto', label: 'Auto (ID / EN)' },
+];
 
 export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   division,
@@ -153,6 +160,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   // 1. Live AI Voice Interviewer (gemini-3.8-live via /ws/live-interview)
   // =========================================================================
   const [voiceName, setVoiceName] = useState<(typeof VOICES)[number]>('Zephyr');
+  const [interviewLanguage, setInterviewLanguage] = useState<InterviewLanguage>('id');
   const [interviewStatus, setInterviewStatus] = useState<
     'idle' | 'connecting' | 'live' | 'error'
   >('idle');
@@ -269,11 +277,18 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       interviewStreamRef.current = stream;
 
+      const memberDisplayName = activeMember?.name ?? 'Team Member';
+      const promptConfig = buildInterviewPromptConfig(
+        memberDisplayName,
+        division.name,
+        interviewLanguage
+      );
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const qs = new URLSearchParams({
-        memberName: activeMember?.name ?? 'Team Member',
+        memberName: memberDisplayName,
         divisionName: division.name,
         voice: voiceName,
+        language: interviewLanguage,
       });
       const ws = new WebSocket(
         `${protocol}//${window.location.host}/ws/live-interview?${qs.toString()}`
@@ -309,7 +324,7 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             if (ws.readyState === WebSocket.OPEN) {
               ws.send(
                 JSON.stringify({
-                  text: `Hi, I'm ${activeMember?.name ?? 'ready'}. Please start my daily standup interview.`,
+                  text: promptConfig.openingMessage,
                 })
               );
             }
@@ -843,7 +858,24 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <label htmlFor="ai-language-select" className="sr-only">
+                AI Interviewer Language
+              </label>
+              <select
+                id="ai-language-select"
+                value={interviewLanguage}
+                onChange={(e) => setInterviewLanguage(e.target.value as InterviewLanguage)}
+                disabled={interviewStatus === 'live' || interviewStatus === 'connecting'}
+                className="rounded-xl border border-white/20 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none"
+              >
+                {INTERVIEW_LANGUAGES.map((lang) => (
+                  <option key={lang.id} value={lang.id} className="text-[#17211D]">
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+
               <label htmlFor="ai-voice-select" className="sr-only">
                 AI Interviewer Voice
               </label>

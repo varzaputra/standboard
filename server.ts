@@ -14,9 +14,11 @@ import {
 } from '@google/genai';
 import { createSeedWorkspace } from './src/data/seedWorkspace';
 import {
+  buildInterviewPromptConfig,
   buildLiveGeminiClientOptions,
   extractErrorMessage,
   isValidMeetUrl,
+  normalizeInterviewLanguage,
   validateStandupInput,
   validateTaskInput,
 } from './src/utils/standupLogic';
@@ -907,7 +909,7 @@ async function startServer() {
           .join('\n')}\n\nConversation / Transcript:\n${sourceText}`,
         config: {
           systemInstruction:
-            'Extract clear, actionable daily standup items categorized strictly as "completed", "plan", or "blocker". Map each item to the closest matching memberId from the provided valid team members list (or the first memberId if speaker is ambiguous).',
+            'Extract clear, actionable daily standup items categorized strictly as "completed", "plan", or "blocker". Map each item to the closest matching memberId from the provided valid team members list (or the first memberId if speaker is ambiguous). Preserve the original language of each speaker update (for example, keep Bahasa Indonesia items in Bahasa Indonesia).',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.ARRAY,
@@ -1053,8 +1055,10 @@ async function startServer() {
     const memberName = cleanString(reqUrl.searchParams.get('memberName'), 80) || 'Team Member';
     const divisionName = cleanString(reqUrl.searchParams.get('divisionName'), 80) || 'Product & Engineering';
     const voiceName = cleanString(reqUrl.searchParams.get('voice'), 20) || 'Zephyr';
+    const language = normalizeInterviewLanguage(reqUrl.searchParams.get('language'));
     const allowedVoices = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
     const selectedVoice = allowedVoices.has(voiceName) ? voiceName : 'Zephyr';
+    const interviewPrompt = buildInterviewPromptConfig(memberName, divisionName, language);
 
     let session: Awaited<ReturnType<GoogleGenAI['live']['connect']>> | null = null;
     let clientClosed = false;
@@ -1082,7 +1086,7 @@ async function startServer() {
           },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
-          systemInstruction: `You are StandBoard AI, conducting a quick, friendly 90-second daily standup voice interview with ${memberName} from the ${divisionName} team. Greet them warmly by name, then guide them through three short questions one at a time: (1) What did you complete yesterday? (2) What is your top focus today? (3) Any blockers or help needed? Keep your responses brief (1-2 sentences), natural, and encouraging. At the end, briefly recap their 3-part update.`,
+          systemInstruction: interviewPrompt.systemInstruction,
         },
         callbacks: {
           onmessage: (message: LiveServerMessage) => {
