@@ -485,4 +485,13 @@ export function buildInterviewPromptConfig(
   };
 }
 
+export function buildChatHistoryPayload(
+  messages: Array<{ id: string; role: 'user' | 'model'; text: string }>
+): Array<{ role: 'user' | 'model'; text: string }> {
+  return messages
+    .filter((m) => !m.id.startsWith('welcome-') && m.text.trim().length > 0)
+    .map((m) => ({ role: m.role, text: m.text }));
+}
+
+
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createSeedWorkspace, DEFAULT_TODAY } from '../data/seedWorkspace';
 import {
   addDays,
+  buildChatHistoryPayload,
   buildInterviewPromptConfig,
   buildLiveGeminiClientOptions,
   buildStandupCsv,
@@ -171,5 +172,19 @@ test('AI voice interview language normalization and Indonesian/English prompt ge
   assert.ok(enPrompt.systemInstruction.includes('casual'));
   assert.ok(enPrompt.openingMessage.includes('casual standup'));
 });
+
+test('buildChatHistoryPayload strips welcome placeholders and blank messages', () => {
+  const payload = buildChatHistoryPayload([
+    { id: 'welcome-1', role: 'model', text: 'Welcome!' },
+    { id: 'u-1', role: 'user', text: 'Ada blocker apa hari ini?' },
+    { id: 'm-1', role: 'model', text: 'Ada 2 blocker aktif.' },
+    { id: 'u-2', role: 'user', text: '   ' },
+  ]);
+  assert.deepEqual(payload, [
+    { role: 'user', text: 'Ada blocker apa hari ini?' },
+    { role: 'model', text: 'Ada 2 blocker aktif.' },
+  ]);
+});
+
 
 

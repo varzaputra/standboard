@@ -761,7 +761,7 @@ async function startServer() {
           .join('\n')}`,
       ].join('\n');
 
-      const systemInstruction = `${personaInstructions[rolePersona] ?? personaInstructions['scrum-coach']}\n\nWorkspace Context:\n${contextBrief}\n\nKeep answers structured, practical, and grounded in the team data above.`;
+      const systemInstruction = `${personaInstructions[rolePersona] ?? personaInstructions['scrum-coach']}\n\nWorkspace Context:\n${contextBrief}\n\nKeep answers structured, practical, and grounded in the team data above. Match the user's language naturally (for example, reply in casual, natural Bahasa Indonesia when the user writes in Bahasa Indonesia, or English when they write in English).`;
 
       const rawHistory: unknown[] = Array.isArray(body.history)
         ? body.history.slice(-16)

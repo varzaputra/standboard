@@ -2,6 +2,12 @@
 
 All notable changes to StandBoard are documented in this file.
 
+## [1.0.4] - 2026-12-03
+
+### Added
+- **Floating Expandable AI Assistant Across All Pages**: Added a persistent bottom-right `AI Assistant` floating launcher and expandable chat panel (`FloatingAiAssistant`) available on Standup, Tasks, Reports, Standup Live, and Reminders & Team pages, sharing the same conversation thread and model/High Thinking settings with the full `AI Assistant` view.
+- **Natural Bahasa Indonesia / English Chat Matching**: Updated `/api/ai/chat` so the assistant naturally matches the user's language (Bahasa Indonesia or English).
+
 ## [1.0.3] - 2026-12-03
 
 ### Changed
