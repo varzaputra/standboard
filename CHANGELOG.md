@@ -2,6 +2,11 @@
 
 All notable changes to StandBoard are documented in this file.
 
+## [1.0.7] - 2026-12-04
+
+### Added
+- **Project Documentation & Screenshots (`README.md`)**: Added comprehensive `README.md` covering features, architecture/project structure, environment setup, verification commands, and live app screenshots in `docs/screenshots/` across desktop (light & dark modes) and mobile viewports.
+
 ## [1.0.6] - 2026-12-03
 
 ### Changed
