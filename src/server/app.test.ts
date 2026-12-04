@@ -362,6 +362,52 @@ describe('Three legacy bug regressions (recovery mode, calendar dates, honest re
     expect(store.getState().tasks[0].dueDate).toBe(existingTaskDue);
   });
 
+  test('rejected mixed task patch stays rejected after reads and later writes', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'standboard-task-patch-'));
+    const dataFile = path.join(tmpDir, 'workspace.json');
+    try {
+      const store = createFileWorkspaceStore(dataFile);
+      const before = { ...store.getState().tasks[0] };
+      const initialBytes = fs.readFileSync(dataFile, 'utf-8');
+      const app = createStandBoardApp({
+        store,
+        gemini: createStubGeminiService(),
+        verifyWsAuth: createTokenAuthVerifier(),
+      });
+
+      const patch = (body: Record<string, string>) =>
+        app.handle(new Request(`http://localhost/api/tasks/${before.id}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }));
+
+      const rejectedDate = before.dueDate === '2026-12-11' ? '2026-12-12' : '2026-12-11';
+      const rejected = await patch({ dueDate: rejectedDate, title: '   ' });
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toEqual({ error: 'Task title cannot be empty.' });
+      const read = await app.handle(new Request('http://localhost/api/workspace'));
+      expect(read.status).toBe(200);
+      const snapshot = (await read.json()) as { tasks: (typeof before)[] };
+      expect(snapshot.tasks.find((task) => task.id === before.id)).toEqual(before);
+      expect(fs.readFileSync(dataFile, 'utf-8')).toBe(initialBytes);
+
+      const accepted = await patch({ notes: 'Independent accepted edit' });
+      expect(accepted.status).toBe(200);
+      const persisted = createFileWorkspaceStore(dataFile).getState().tasks.find((task) => task.id === before.id);
+      expect(persisted?.dueDate).toBe(before.dueDate);
+      expect(persisted?.title).toBe(before.title);
+      expect(persisted?.notes).toBe('Independent accepted edit');
+
+      expect((await patch({ dueDate: rejectedDate, title: 'Accepted title' })).status).toBe(200);
+      const committed = createFileWorkspaceStore(dataFile).getState().tasks.find((task) => task.id === before.id);
+      expect(committed?.dueDate).toBe(rejectedDate);
+      expect(committed?.title).toBe('Accepted title');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test('reminder send endpoint states reminder was recorded in audit log, not externally sent', async () => {
     const app = createStandBoardApp({
       store: createMemoryWorkspaceStore(),
