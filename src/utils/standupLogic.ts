@@ -509,5 +509,63 @@ export function buildChatHistoryPayload(
     .map((m) => ({ role: m.role, text: m.text }));
 }
 
+export function getDefaultLiveSessionId(divisionId: DivisionId): string {
+  return `session-${divisionId}-default`;
+}
 
+export function resolveExtractedDraftOwner(
+  rawMemberId: string | null | undefined,
+  activeDivisionMembers: TeamMember[]
+): {
+  memberId: string | null;
+  needsConfirmation: boolean;
+  selected: boolean;
+} {
+  const candidate = typeof rawMemberId === 'string' ? rawMemberId.trim() : '';
+  if (!candidate) {
+    return { memberId: null, needsConfirmation: true, selected: false };
+  }
+  const activeMatch = activeDivisionMembers.find(
+    (m) => m.active && m.id === candidate
+  );
+  if (!activeMatch) {
+    return { memberId: null, needsConfirmation: true, selected: false };
+  }
+  return { memberId: activeMatch.id, needsConfirmation: false, selected: true };
+}
 
+export function selectPublishableLiveDrafts<
+  TDraft extends {
+    id: string;
+    divisionId?: DivisionId;
+    sessionId?: string;
+    memberId: string | null;
+    needsConfirmation?: boolean;
+    selected: boolean;
+  },
+>(
+  drafts: TDraft[],
+  members: TeamMember[],
+  divisionId: DivisionId,
+  sessionId: string
+): {
+  matched: TDraft[];
+  unconfirmed: TDraft[];
+} {
+  const matched = drafts.filter(
+    (d) =>
+      d.selected === true &&
+      d.divisionId === divisionId &&
+      d.sessionId === sessionId
+  );
+  const activeDivisionMemberIds = new Set(
+    members.filter((m) => m.divisionId === divisionId && m.active).map((m) => m.id)
+  );
+  const unconfirmed = matched.filter(
+    (d) =>
+      d.needsConfirmation === true ||
+      !d.memberId ||
+      !activeDivisionMemberIds.has(d.memberId)
+  );
+  return { matched, unconfirmed };
+}

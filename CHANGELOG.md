@@ -2,6 +2,21 @@
 
 All notable changes to StandBoard are documented in this file.
 
+## [1.0.9] - 2026-12-04
+
+### Changed & Fixed
+- **Division & Concurrent Session Isolation on Live Board (`src/types/standup.ts`, `src/server/app.ts`, `src/App.tsx`, `src/components/StandupLiveView.tsx`, `src/services/workspaceApi.ts`)**:
+  - Scoped `liveMessages`, `liveDrafts`, `/api/ai/extract-standup`, and `/api/live/publish` by explicit `divisionId` and `sessionId`, and added `POST /api/live/sessions` + a `Live Session` switcher and `New Session` creation form in `StandupLiveView` for concurrent sessions per division.
+  - Enforced active division membership and session ownership validation on the server across standup, task, live message, draft, and publish routes, and left legacy unassigned records intact rather than guessing their division or session.
+  - Reset local voice interview and live dictation streams/transcripts when switching division or live session.
+- **Atomic Copy-on-Write Workspace Store (`src/server/store.ts`, `src/server/app.ts`)**:
+  - Added `store.transact(draft => ...)` cloning workspace state via `structuredClone`, writing serialized JSON to a same-directory temporary file (`.workspace.json.<pid>.<uuid>.tmp`), atomically replacing `.data/workspace.json` with `renameSync`, cleaning up temp files on error, and publishing updated in-memory state only after persistence succeeds while preserving read-only `recoveryMode`.
+- **Unconfirmed AI Extraction Ownership (`src/server/geminiService.ts`, `src/utils/standupLogic.ts`, `src/components/StandupLiveView.tsx`)**:
+  - Updated Gemini `extractStandup` instructions and server resolution (`resolveExtractedDraftOwner`) to return unowned drafts (`memberId: null`, `needsConfirmation: true`, `selected: false`) whenever a speaker is unknown, ambiguous, cross-division, or the division has zero active members—never guessing or falling back to the first member.
+  - Surfaced a `Perlu konfirmasi` badge, disabled selection checkbox, and division-scoped active owner dropdown in `StandupLiveView` so operators confirm ownership before publishing.
+- **Tests & Architecture Docs**:
+  - Added pure unit assertions in `src/utils/standupLogic.test.ts`, server fault-injection (`writeFileSync`/`renameSync` failures in `os.tmpdir()`), division/session isolation, and unconfirmed extraction tests in `src/server/app.test.ts`, and documented the design in `docs/adr/0003-atomic-store-and-session-scoped-live-board.md`.
+
 ## [1.0.8] - 2026-12-04
 
 ### Changed

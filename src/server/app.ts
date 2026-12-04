@@ -3,9 +3,12 @@ import { Elysia, NotFound, ParseError, t, ValidationError } from 'elysia';
 import { websocket } from 'elysia/websocket';
 import {
   extractErrorMessage,
+  getDefaultLiveSessionId,
   isValidIsoDate,
   isValidMeetUrl,
   normalizeInterviewLanguage,
+  resolveExtractedDraftOwner,
+  selectPublishableLiveDrafts,
   validateStandupInput,
   validateTaskInput,
 } from '../utils/standupLogic';
@@ -13,6 +16,7 @@ import type {
   DivisionId,
   LiveDraftActivity,
   LiveSessionMessage,
+  LiveSessionRecord,
   MeetSpaceRecord,
   ReminderConfig,
   ReminderLog,
@@ -20,6 +24,7 @@ import type {
   TaskItem,
   TaskPriority,
   TaskStatus,
+  WorkspaceState,
 } from '../types/standup';
 import {
   createMemoryWorkspaceStore,
@@ -107,6 +112,29 @@ function formatElysiaValidationError(err: unknown): string {
     }
   }
   return 'Invalid request payload.';
+}
+
+function validateSessionOwnership(
+  workspace: WorkspaceState,
+  divisionId: DivisionId,
+  rawSessionId: unknown
+): { ok: true; sessionId: string } | { ok: false; error: string } {
+  if (rawSessionId !== undefined && typeof rawSessionId === 'string' && !rawSessionId.trim()) {
+    return { ok: false, error: 'Session ID cannot be empty.' };
+  }
+  const sessionId =
+    typeof rawSessionId === 'string' && rawSessionId.trim()
+      ? cleanString(rawSessionId, 80)
+      : getDefaultLiveSessionId(divisionId);
+
+  const registered = workspace.liveSessions?.find((s) => s.id === sessionId);
+  if (registered && registered.divisionId !== divisionId) {
+    return {
+      ok: false,
+      error: 'Live session belongs to a different division.',
+    };
+  }
+  return { ok: true, sessionId };
 }
 
 export interface LiveSessionTracker {
@@ -260,9 +288,6 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             }),
           },
           ({ body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const memberId = cleanString(body.memberId, 80);
             const divisionId = cleanString(body.divisionId, 40) as DivisionId;
             const date = cleanString(body.date, 20);
@@ -276,11 +301,6 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             if (!isValidIsoDate(date)) {
               set.status = 400;
               return { error: 'Invalid calendar date (expected valid YYYY-MM-DD).' };
-            }
-            const member = workspace.members.find((m) => m.id === memberId);
-            if (!member) {
-              set.status = 404;
-              return { error: 'Team member not found.' };
             }
 
             const toCleanLines = (arr: Array<string | { text?: string }> | undefined) =>
@@ -306,56 +326,70 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
               return { error: check.error || 'Invalid standup payload.' };
             }
 
-            const existingIndex = workspace.entries.findIndex(
-              (e) =>
-                e.memberId === memberId &&
-                e.divisionId === divisionId &&
-                e.date === date
-            );
+            return store.transact((draft) => {
+              const member = draft.members.find((m) => m.id === memberId);
+              if (!member) {
+                set.status = 404;
+                return { commit: false, value: { error: 'Team member not found.' } };
+              }
+              if (!member.active || member.divisionId !== divisionId) {
+                set.status = 400;
+                return {
+                  commit: false,
+                  value: { error: 'Team member does not belong to this active division.' },
+                };
+              }
 
-            const allowedMoods = new Set(['focused', 'energized', 'blocked', 'steady']);
-            const allowedSources = new Set([
-              'manual',
-              'ai-interview',
-              'transcript',
-              'import',
-            ]);
+              const existingIndex = draft.entries.findIndex(
+                (e) =>
+                  e.memberId === memberId &&
+                  e.divisionId === divisionId &&
+                  e.date === date
+              );
 
-            const entry: StandupEntry = {
-              id:
-                existingIndex >= 0
-                  ? workspace.entries[existingIndex].id
-                  : `e-${crypto.randomUUID().slice(0, 8)}`,
-              memberId,
-              divisionId,
-              date,
-              plans: plansRaw.map((text, idx) => ({
-                id: `pl-${Date.now()}-${idx}`,
-                text,
-              })),
-              completed: completedRaw.map((text, idx) => ({
-                id: `cp-${Date.now()}-${idx}`,
-                text,
-              })),
-              blockers: blockersRaw.map((text, idx) => ({
-                id: `bl-${Date.now()}-${idx}`,
-                text,
-              })),
-              mood: (allowedMoods.has(mood) ? mood : 'focused') as StandupEntry['mood'],
-              updatedAt: `${formatCurrentTimeShort()} Local`,
-              source: (allowedSources.has(source)
-                ? source
-                : 'manual') as StandupEntry['source'],
-            };
+              const allowedMoods = new Set(['focused', 'energized', 'blocked', 'steady']);
+              const allowedSources = new Set([
+                'manual',
+                'ai-interview',
+                'transcript',
+                'import',
+              ]);
 
-            if (existingIndex >= 0) {
-              workspace.entries[existingIndex] = entry;
-            } else {
-              workspace.entries.push(entry);
-            }
+              const entry: StandupEntry = {
+                id:
+                  existingIndex >= 0
+                    ? draft.entries[existingIndex].id
+                    : `e-${crypto.randomUUID().slice(0, 8)}`,
+                memberId,
+                divisionId,
+                date,
+                plans: plansRaw.map((text, idx) => ({
+                  id: `pl-${Date.now()}-${idx}`,
+                  text,
+                })),
+                completed: completedRaw.map((text, idx) => ({
+                  id: `cp-${Date.now()}-${idx}`,
+                  text,
+                })),
+                blockers: blockersRaw.map((text, idx) => ({
+                  id: `bl-${Date.now()}-${idx}`,
+                  text,
+                })),
+                mood: (allowedMoods.has(mood) ? mood : 'focused') as StandupEntry['mood'],
+                updatedAt: `${formatCurrentTimeShort()} Local`,
+                source: (allowedSources.has(source)
+                  ? source
+                  : 'manual') as StandupEntry['source'],
+              };
 
-            store.save();
-            return { entry, workspace };
+              if (existingIndex >= 0) {
+                draft.entries[existingIndex] = entry;
+              } else {
+                draft.entries.push(entry);
+              }
+
+              return { commit: true, value: { entry, workspace: draft } };
+            });
           }
         )
 
@@ -368,9 +402,6 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             }),
           },
           ({ body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const taskId = cleanString(body.taskId, 80);
             const date = cleanString(body.date, 20);
             if (!isValidIsoDate(date)) {
@@ -378,58 +409,59 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
               return { error: 'Invalid calendar date (expected valid YYYY-MM-DD).' };
             }
 
-            const task = workspace.tasks.find((tItem) => tItem.id === taskId);
-            if (!task) {
-              set.status = 404;
-              return { error: 'Task not found.' };
-            }
-
-            const existing = workspace.entries.find(
-              (e) =>
-                e.memberId === task.assigneeId &&
-                e.divisionId === task.divisionId &&
-                e.date === date
-            );
-
-            if (existing) {
-              const alreadyLinked = existing.plans.some(
-                (p) =>
-                  p.linkedTaskId === task.id ||
-                  p.text.toLowerCase() === task.title.toLowerCase()
-              );
-              if (!alreadyLinked) {
-                existing.plans.push({
-                  id: `co-${Date.now()}`,
-                  text: task.title,
-                  linkedTaskId: task.id,
-                  source: 'carryover',
-                });
-                existing.updatedAt = `${formatCurrentTimeShort()} Local`;
+            return store.transact((draft) => {
+              const task = draft.tasks.find((tItem) => tItem.id === taskId);
+              if (!task) {
+                set.status = 404;
+                return { commit: false, value: { error: 'Task not found.' } };
               }
-            } else {
-              workspace.entries.push({
-                id: `e-${crypto.randomUUID().slice(0, 8)}`,
-                memberId: task.assigneeId,
-                divisionId: task.divisionId,
-                date,
-                plans: [
-                  {
+
+              const existing = draft.entries.find(
+                (e) =>
+                  e.memberId === task.assigneeId &&
+                  e.divisionId === task.divisionId &&
+                  e.date === date
+              );
+
+              if (existing) {
+                const alreadyLinked = existing.plans.some(
+                  (p) =>
+                    p.linkedTaskId === task.id ||
+                    p.text.toLowerCase() === task.title.toLowerCase()
+                );
+                if (!alreadyLinked) {
+                  existing.plans.push({
                     id: `co-${Date.now()}`,
                     text: task.title,
                     linkedTaskId: task.id,
                     source: 'carryover',
-                  },
-                ],
-                completed: [],
-                blockers: [],
-                mood: 'focused',
-                updatedAt: `${formatCurrentTimeShort()} Local`,
-                source: 'manual',
-              });
-            }
+                  });
+                  existing.updatedAt = `${formatCurrentTimeShort()} Local`;
+                }
+              } else {
+                draft.entries.push({
+                  id: `e-${crypto.randomUUID().slice(0, 8)}`,
+                  memberId: task.assigneeId,
+                  divisionId: task.divisionId,
+                  date,
+                  plans: [
+                    {
+                      id: `co-${Date.now()}`,
+                      text: task.title,
+                      linkedTaskId: task.id,
+                      source: 'carryover',
+                    },
+                  ],
+                  completed: [],
+                  blockers: [],
+                  mood: 'focused',
+                  updatedAt: `${formatCurrentTimeShort()} Local`,
+                  source: 'manual',
+                });
+              }
 
-            store.save();
-            return { workspace };
+              return { commit: true, value: { workspace: draft } };
+            });
           }
         )
 
@@ -450,9 +482,6 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             }),
           },
           ({ body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const title = cleanString(body.title, 180);
             const project = cleanString(body.project, 80);
             const divisionId = cleanString(body.divisionId, 40) as DivisionId;
@@ -482,27 +511,39 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
               return { error: validation.error || 'Invalid task payload.' };
             }
 
-            const nowIso = new Date().toISOString();
-            const task: TaskItem = {
-              id: `t-${crypto.randomUUID().slice(0, 8)}`,
-              title,
-              project,
-              divisionId,
-              assigneeId,
-              status,
-              priority,
-              dueDate,
-              notes,
-              googleTaskId,
-              googleTaskListId,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            };
+            return store.transact((draft) => {
+              const assignee = draft.members.find(
+                (m) => m.id === assigneeId && m.divisionId === divisionId && m.active
+              );
+              if (!assignee) {
+                set.status = 400;
+                return {
+                  commit: false,
+                  value: { error: 'Assignee must be an active member of this division.' },
+                };
+              }
 
-            workspace.tasks.unshift(task);
-            store.save();
-            set.status = 201;
-            return { task, workspace };
+              const nowIso = new Date().toISOString();
+              const task: TaskItem = {
+                id: `t-${crypto.randomUUID().slice(0, 8)}`,
+                title,
+                project,
+                divisionId,
+                assigneeId,
+                status,
+                priority,
+                dueDate,
+                notes,
+                googleTaskId,
+                googleTaskListId,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              };
+
+              draft.tasks.unshift(task);
+              set.status = 201;
+              return { commit: true, value: { task, workspace: draft } };
+            });
           }
         )
 
@@ -523,74 +564,91 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             }),
           },
           ({ params, body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const id = cleanString(params.id, 80);
-            const task = workspace.tasks.find((tItem) => tItem.id === id);
-            if (!task) {
-              set.status = 404;
-              return { error: 'Task not found.' };
-            }
 
-            // Stage edits so a validation failure cannot mutate the stored task.
-            const updatedTask = { ...task };
-            if (body.dueDate !== undefined) {
-              const nextDue = cleanString(body.dueDate, 20);
-              if (!isValidIsoDate(nextDue)) {
-                set.status = 400;
-                return { error: 'Due date must be a valid YYYY-MM-DD calendar date.' };
+            return store.transact((draft) => {
+              const task = draft.tasks.find((tItem) => tItem.id === id);
+              if (!task) {
+                set.status = 404;
+                return { commit: false, value: { error: 'Task not found.' } };
               }
-              updatedTask.dueDate = nextDue;
-            }
-            if (body.title !== undefined) {
-              const nextTitle = cleanString(body.title, 180);
-              if (!nextTitle) {
-                set.status = 400;
-                return { error: 'Task title cannot be empty.' };
+
+              // Stage edits so a validation failure cannot mutate the stored task.
+              const updatedTask = { ...task };
+              if (body.dueDate !== undefined) {
+                const nextDue = cleanString(body.dueDate, 20);
+                if (!isValidIsoDate(nextDue)) {
+                  set.status = 400;
+                  return {
+                    commit: false,
+                    value: { error: 'Due date must be a valid YYYY-MM-DD calendar date.' },
+                  };
+                }
+                updatedTask.dueDate = nextDue;
               }
-              updatedTask.title = nextTitle;
-            }
-            if (body.project !== undefined) {
-              const nextProject = cleanString(body.project, 80);
-              if (nextProject) updatedTask.project = nextProject;
-            }
-            if (body.assigneeId !== undefined) {
-              const nextAssignee = cleanString(body.assigneeId, 80);
-              if (workspace.members.some((m) => m.id === nextAssignee)) {
+              if (body.title !== undefined) {
+                const nextTitle = cleanString(body.title, 180);
+                if (!nextTitle) {
+                  set.status = 400;
+                  return {
+                    commit: false,
+                    value: { error: 'Task title cannot be empty.' },
+                  };
+                }
+                updatedTask.title = nextTitle;
+              }
+              if (body.project !== undefined) {
+                const nextProject = cleanString(body.project, 80);
+                if (nextProject) updatedTask.project = nextProject;
+              }
+              if (body.assigneeId !== undefined) {
+                const nextAssignee = cleanString(body.assigneeId, 80);
+                if (
+                  !draft.members.some(
+                    (m) =>
+                      m.id === nextAssignee &&
+                      m.divisionId === task.divisionId &&
+                      m.active
+                  )
+                ) {
+                  set.status = 400;
+                  return {
+                    commit: false,
+                    value: { error: 'Assignee must be an active member of this division.' },
+                  };
+                }
                 updatedTask.assigneeId = nextAssignee;
               }
-            }
-            if (body.status !== undefined) {
-              const nextStatus = cleanString(body.status, 20) as TaskStatus;
-              if (!ALLOWED_TASK_STATUSES.has(nextStatus)) {
-                set.status = 400;
-                return { error: 'Invalid status.' };
+              if (body.status !== undefined) {
+                const nextStatus = cleanString(body.status, 20) as TaskStatus;
+                if (!ALLOWED_TASK_STATUSES.has(nextStatus)) {
+                  set.status = 400;
+                  return { commit: false, value: { error: 'Invalid status.' } };
+                }
+                updatedTask.status = nextStatus;
               }
-              updatedTask.status = nextStatus;
-            }
-            if (body.priority !== undefined) {
-              const nextPriority = cleanString(body.priority, 20) as TaskPriority;
-              if (!ALLOWED_TASK_PRIORITIES.has(nextPriority)) {
-                set.status = 400;
-                return { error: 'Invalid priority.' };
+              if (body.priority !== undefined) {
+                const nextPriority = cleanString(body.priority, 20) as TaskPriority;
+                if (!ALLOWED_TASK_PRIORITIES.has(nextPriority)) {
+                  set.status = 400;
+                  return { commit: false, value: { error: 'Invalid priority.' } };
+                }
+                updatedTask.priority = nextPriority;
               }
-              updatedTask.priority = nextPriority;
-            }
-            if (body.notes !== undefined) {
-              updatedTask.notes = cleanString(body.notes, 1000);
-            }
-            if (body.googleTaskId !== undefined) {
-              updatedTask.googleTaskId = cleanString(body.googleTaskId, 160) || undefined;
-            }
-            if (body.googleTaskListId !== undefined) {
-              updatedTask.googleTaskListId = cleanString(body.googleTaskListId, 160) || undefined;
-            }
+              if (body.notes !== undefined) {
+                updatedTask.notes = cleanString(body.notes, 1000);
+              }
+              if (body.googleTaskId !== undefined) {
+                updatedTask.googleTaskId = cleanString(body.googleTaskId, 160) || undefined;
+              }
+              if (body.googleTaskListId !== undefined) {
+                updatedTask.googleTaskListId = cleanString(body.googleTaskListId, 160) || undefined;
+              }
 
-            updatedTask.updatedAt = new Date().toISOString();
-            Object.assign(task, updatedTask);
-            store.save();
-            return { task, workspace };
+              updatedTask.updatedAt = new Date().toISOString();
+              Object.assign(task, updatedTask);
+              return { commit: true, value: { task, workspace: draft } };
+            });
           }
         )
 
@@ -600,18 +658,17 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             params: t.Object({ id: t.String() }),
           },
           ({ params, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const id = cleanString(params.id, 80);
-            const before = workspace.tasks.length;
-            workspace.tasks = workspace.tasks.filter((tItem) => tItem.id !== id);
-            if (workspace.tasks.length === before) {
-              set.status = 404;
-              return { error: 'Task not found.' };
-            }
-            store.save();
-            return { workspace };
+
+            return store.transact((draft) => {
+              const before = draft.tasks.length;
+              draft.tasks = draft.tasks.filter((tItem) => tItem.id !== id);
+              if (draft.tasks.length === before) {
+                set.status = 404;
+                return { commit: false, value: { error: 'Task not found.' } };
+              }
+              return { commit: true, value: { workspace: draft } };
+            });
           }
         )
 
@@ -627,9 +684,6 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             }),
           },
           ({ body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const name = cleanString(body.name, 80);
             const role = cleanString(body.role, 80);
             const email = cleanString(body.email, 120);
@@ -641,41 +695,42 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
               return { error: 'Name, role, and valid division are required.' };
             }
 
-            const parts = name.split(/\s+/).filter(Boolean);
-            const initials = (
-              parts.length >= 2
-                ? `${parts[0][0]}${parts[parts.length - 1][0]}`
-                : name.slice(0, 2)
-            ).toUpperCase();
+            return store.transact((draft) => {
+              const parts = name.split(/\s+/).filter(Boolean);
+              const initials = (
+                parts.length >= 2
+                  ? `${parts[0][0]}${parts[parts.length - 1][0]}`
+                  : name.slice(0, 2)
+              ).toUpperCase();
 
-            const palettes = [
-              { bg: '#D1FAE5', text: '#065F46' },
-              { bg: '#DBEAFE', text: '#1E40AF' },
-              { bg: '#EDE9FE', text: '#5B21B6' },
-              { bg: '#FEF3C7', text: '#92400E' },
-              { bg: '#FCE7F3', text: '#9D174D' },
-            ];
-            const palette = palettes[workspace.members.length % palettes.length];
+              const palettes = [
+                { bg: '#D1FAE5', text: '#065F46' },
+                { bg: '#DBEAFE', text: '#1E40AF' },
+                { bg: '#EDE9FE', text: '#5B21B6' },
+                { bg: '#FEF3C7', text: '#92400E' },
+                { bg: '#FCE7F3', text: '#9D174D' },
+              ];
+              const palette = palettes[draft.members.length % palettes.length];
 
-            const member = {
-              id: `m-${crypto.randomUUID().slice(0, 8)}`,
-              name,
-              initials,
-              role,
-              divisionId,
-              avatarBg: palette.bg,
-              avatarText: palette.text,
-              email:
-                email ||
-                `${name.toLowerCase().replace(/[^a-z0-9]/g, '.')}@standboard.team`,
-              timezone,
-              active: true,
-            };
+              const member = {
+                id: `m-${crypto.randomUUID().slice(0, 8)}`,
+                name,
+                initials,
+                role,
+                divisionId,
+                avatarBg: palette.bg,
+                avatarText: palette.text,
+                email:
+                  email ||
+                  `${name.toLowerCase().replace(/[^a-z0-9]/g, '.')}@standboard.team`,
+                timezone,
+                active: true,
+              };
 
-            workspace.members.push(member);
-            store.save();
-            set.status = 201;
-            return { member, workspace };
+              draft.members.push(member);
+              set.status = 201;
+              return { commit: true, value: { member, workspace: draft } };
+            });
           }
         )
 
@@ -693,9 +748,6 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             }),
           },
           ({ params, body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const divisionId = cleanString(params.divisionId, 40) as DivisionId;
             if (!ALLOWED_DIVISIONS.has(divisionId)) {
               set.status = 400;
@@ -708,49 +760,50 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
               return { error: 'Reminder time must be HH:mm format.' };
             }
 
-            const existing = workspace.reminders.find(
-              (r) => r.divisionId === divisionId
-            );
-            const allowedChannels = new Set([
-              'in-app',
-              'email-digest',
-              'slack-webhook',
-            ]);
-            const nextChannel =
-              body.channel && allowedChannels.has(body.channel)
-                ? (body.channel as ReminderConfig['channel'])
-                : existing?.channel ?? 'in-app';
+            return store.transact((draft) => {
+              const existing = draft.reminders.find(
+                (r) => r.divisionId === divisionId
+              );
+              const allowedChannels = new Set([
+                'in-app',
+                'email-digest',
+                'slack-webhook',
+              ]);
+              const nextChannel =
+                body.channel && allowedChannels.has(body.channel)
+                  ? (body.channel as ReminderConfig['channel'])
+                  : existing?.channel ?? 'in-app';
 
-            const nextDays = Array.isArray(body.days)
-              ? body.days.filter((d) => typeof d === 'number' && d >= 0 && d <= 6)
-              : existing?.days ?? [1, 2, 3, 4, 5];
+              const nextDays = Array.isArray(body.days)
+                ? body.days.filter((d) => typeof d === 'number' && d >= 0 && d <= 6)
+                : existing?.days ?? [1, 2, 3, 4, 5];
 
-            if (existing) {
-              if (typeof body.enabled === 'boolean') existing.enabled = body.enabled;
-              if (time) existing.time = time;
-              if (body.timezone) existing.timezone = cleanString(body.timezone, 60);
-              existing.days = nextDays;
-              existing.channel = nextChannel;
-              if (body.customPrompt !== undefined) {
-                existing.customPrompt = cleanString(body.customPrompt, 300);
+              if (existing) {
+                if (typeof body.enabled === 'boolean') existing.enabled = body.enabled;
+                if (time) existing.time = time;
+                if (body.timezone) existing.timezone = cleanString(body.timezone, 60);
+                existing.days = nextDays;
+                existing.channel = nextChannel;
+                if (body.customPrompt !== undefined) {
+                  existing.customPrompt = cleanString(body.customPrompt, 300);
+                }
+              } else {
+                draft.reminders.push({
+                  id: `rem-${divisionId}`,
+                  divisionId,
+                  enabled: Boolean(body.enabled ?? true),
+                  time: time || '09:00',
+                  timezone: cleanString(body.timezone, 60) || 'UTC',
+                  days: nextDays,
+                  channel: nextChannel,
+                  customPrompt:
+                    cleanString(body.customPrompt, 300) ||
+                    'Share your daily standup update.',
+                });
               }
-            } else {
-              workspace.reminders.push({
-                id: `rem-${divisionId}`,
-                divisionId,
-                enabled: Boolean(body.enabled ?? true),
-                time: time || '09:00',
-                timezone: cleanString(body.timezone, 60) || 'UTC',
-                days: nextDays,
-                channel: nextChannel,
-                customPrompt:
-                  cleanString(body.customPrompt, 300) ||
-                  'Share your daily standup update.',
-              });
-            }
 
-            store.save();
-            return { workspace };
+              return { commit: true, value: { workspace: draft } };
+            });
           }
         )
 
@@ -764,9 +817,6 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             }),
           },
           ({ params, body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const divisionId = cleanString(params.divisionId, 40) as DivisionId;
             if (!ALLOWED_DIVISIONS.has(divisionId)) {
               set.status = 400;
@@ -780,35 +830,39 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
               cleanString(body.message, 300) ||
               'Friendly reminder to submit your daily standup check-in.';
 
-            const config = workspace.reminders.find(
-              (r) => r.divisionId === divisionId
-            );
-            const nowIso = new Date().toISOString();
-            if (config) {
-              config.lastTriggeredAt = nowIso;
-            }
+            return store.transact((draft) => {
+              const config = draft.reminders.find(
+                (r) => r.divisionId === divisionId
+              );
+              const nowIso = new Date().toISOString();
+              if (config) {
+                config.lastTriggeredAt = nowIso;
+              }
 
-            const targetSummary =
-              recipients.length > 0 ? recipients : ['Pending Team Members'];
+              const targetSummary =
+                recipients.length > 0 ? recipients : ['Pending Team Members'];
 
-            const log: ReminderLog = {
-              id: `rlog-${crypto.randomUUID().slice(0, 8)}`,
-              timestamp: nowIso,
-              divisionId,
-              recipientNames: targetSummary,
-              channel: config?.channel ?? 'in-app',
-              message,
-            };
+              const log: ReminderLog = {
+                id: `rlog-${crypto.randomUUID().slice(0, 8)}`,
+                timestamp: nowIso,
+                divisionId,
+                recipientNames: targetSummary,
+                channel: config?.channel ?? 'in-app',
+                message,
+              };
 
-            workspace.reminderLogs.unshift(log);
-            workspace.reminderLogs = workspace.reminderLogs.slice(0, 30);
-            store.save();
-            return {
-              logged: true,
-              notice: `Reminder recorded in audit log for ${targetSummary.length} member(s) (channel: ${log.channel}; external delivery not dispatched).`,
-              log,
-              workspace,
-            };
+              draft.reminderLogs.unshift(log);
+              draft.reminderLogs = draft.reminderLogs.slice(0, 30);
+              return {
+                commit: true,
+                value: {
+                  logged: true,
+                  notice: `Reminder recorded in audit log for ${targetSummary.length} member(s) (channel: ${log.channel}; external delivery not dispatched).`,
+                  log,
+                  workspace: draft,
+                },
+              };
+            });
           }
         )
 
@@ -824,9 +878,6 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             }),
           },
           ({ body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const meetingUri = cleanString(body.meetingUri, 300);
             const meetingCode = cleanString(body.meetingCode, 60);
             const name = cleanString(body.name, 120);
@@ -842,21 +893,65 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
               return { error: 'Invalid division.' };
             }
 
-            const record: MeetSpaceRecord = {
-              id: `meet-${crypto.randomUUID().slice(0, 8)}`,
-              name: name || meetingCode,
-              meetingUri,
-              meetingCode: meetingCode || meetingUri.split('/').pop() || 'standup',
-              createdAt: new Date().toISOString(),
-              divisionId,
-              title,
-            };
+            return store.transact((draft) => {
+              const record: MeetSpaceRecord = {
+                id: `meet-${crypto.randomUUID().slice(0, 8)}`,
+                name: name || meetingCode,
+                meetingUri,
+                meetingCode: meetingCode || meetingUri.split('/').pop() || 'standup',
+                createdAt: new Date().toISOString(),
+                divisionId,
+                title,
+              };
 
-            workspace.meetSpaces.unshift(record);
-            workspace.meetSpaces = workspace.meetSpaces.slice(0, 20);
-            store.save();
-            set.status = 201;
-            return { record, workspace };
+              draft.meetSpaces.unshift(record);
+              draft.meetSpaces = draft.meetSpaces.slice(0, 20);
+              set.status = 201;
+              return { commit: true, value: { record, workspace: draft } };
+            });
+          }
+        )
+
+        .post(
+          '/live/sessions',
+          {
+            body: t.Object({
+              divisionId: DivisionIdSchema,
+              title: t.Optional(t.String()),
+            }),
+          },
+          ({ body, set }) => {
+            const divisionId = cleanString(body.divisionId, 40) as DivisionId;
+            if (!ALLOWED_DIVISIONS.has(divisionId)) {
+              set.status = 400;
+              return { error: 'Invalid division.' };
+            }
+
+            const title = cleanString(body.title, 80) || 'Concurrent Standup Session';
+
+            return store.transact((draft) => {
+              const sessions = (draft.liveSessions ??= []);
+              if (!sessions.some((s) => s.id === getDefaultLiveSessionId(divisionId))) {
+                const divName =
+                  draft.divisions.find((d) => d.id === divisionId)?.name ?? divisionId;
+                sessions.push({
+                  id: getDefaultLiveSessionId(divisionId),
+                  divisionId,
+                  title: `${divName} Main Session`,
+                  createdAt: new Date().toISOString(),
+                });
+              }
+
+              const session: LiveSessionRecord = {
+                id: `session-${divisionId}-${crypto.randomUUID().slice(0, 8)}`,
+                divisionId,
+                title,
+                createdAt: new Date().toISOString(),
+              };
+              sessions.push(session);
+              set.status = 201;
+              return { commit: true, value: { session, workspace: draft } };
+            });
           }
         )
 
@@ -864,6 +959,8 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
           '/live/messages',
           {
             body: t.Object({
+              divisionId: DivisionIdSchema,
+              sessionId: t.Optional(t.String()),
               speakerId: t.Optional(t.String()),
               speakerName: t.Optional(t.String()),
               role: t.Optional(t.String()),
@@ -871,35 +968,96 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             }),
           },
           ({ body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
+            const divisionId = cleanString(body.divisionId, 40) as DivisionId;
+            if (!ALLOWED_DIVISIONS.has(divisionId)) {
+              set.status = 400;
+              return { error: 'Invalid division.' };
+            }
 
             const text = cleanString(body.text, 1500);
-            const speakerId = cleanString(body.speakerId, 80) || 'member';
-            const speakerName = cleanString(body.speakerName, 80) || 'Team Member';
-            const role =
-              body.role === 'ai-interviewer' || body.role === 'transcript'
-                ? body.role
-                : 'member';
-
             if (!text) {
               set.status = 400;
               return { error: 'Message text is required.' };
             }
 
-            const msg: LiveSessionMessage = {
-              id: `lm-${crypto.randomUUID().slice(0, 8)}`,
-              speakerId,
-              speakerName,
-              role,
-              text,
-              timestamp: formatCurrentTimeShort(),
-            };
-            workspace.liveMessages.push(msg);
-            workspace.liveMessages = workspace.liveMessages.slice(-80);
-            store.save();
-            set.status = 201;
-            return { message: msg, workspace };
+            const role =
+              body.role === 'ai-interviewer' || body.role === 'transcript'
+                ? body.role
+                : 'member';
+            const requestedSpeakerId = cleanString(body.speakerId, 80);
+
+            return store.transact((draft) => {
+              const sessionCheck = validateSessionOwnership(
+                draft,
+                divisionId,
+                body.sessionId
+              );
+              if (!sessionCheck.ok) {
+                set.status = 400;
+                return { commit: false, value: { error: sessionCheck.error } };
+              }
+
+              let speakerId = requestedSpeakerId;
+              let speakerName = cleanString(body.speakerName, 80);
+
+              if (role === 'ai-interviewer') {
+                speakerId = speakerId || 'ai';
+                speakerName = speakerName || 'StandBoard AI Interviewer';
+              } else {
+                const member = draft.members.find(
+                  (m) =>
+                    m.id === requestedSpeakerId &&
+                    m.divisionId === divisionId &&
+                    m.active
+                );
+                if (!member) {
+                  set.status = 400;
+                  return {
+                    commit: false,
+                    value: {
+                      error: 'Speaker must be an active member of this division.',
+                    },
+                  };
+                }
+                speakerId = member.id;
+                speakerName = speakerName || member.name;
+              }
+
+              const msg: LiveSessionMessage = {
+                id: `lm-${crypto.randomUUID().slice(0, 8)}`,
+                divisionId,
+                sessionId: sessionCheck.sessionId,
+                speakerId,
+                speakerName,
+                role,
+                text,
+                timestamp: formatCurrentTimeShort(),
+              };
+
+              draft.liveMessages.push(msg);
+
+              // Retain up to 80 messages per division+session without evicting other divisions
+              const sessionMsgIndices: number[] = [];
+              draft.liveMessages.forEach((m, idx) => {
+                if (
+                  m.divisionId === divisionId &&
+                  m.sessionId === sessionCheck.sessionId
+                ) {
+                  sessionMsgIndices.push(idx);
+                }
+              });
+              if (sessionMsgIndices.length > 80) {
+                const dropIndices = new Set(
+                  sessionMsgIndices.slice(0, sessionMsgIndices.length - 80)
+                );
+                draft.liveMessages = draft.liveMessages.filter(
+                  (_, idx) => !dropIndices.has(idx)
+                );
+              }
+
+              set.status = 201;
+              return { commit: true, value: { message: msg, workspace: draft } };
+            });
           }
         )
 
@@ -908,14 +1066,20 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
           {
             body: t.Union([
               t.Object({
+                divisionId: DivisionIdSchema,
+                sessionId: t.Optional(t.String()),
                 memberId: t.String(),
                 category: t.String(),
                 text: t.String(),
                 source: t.Optional(t.String()),
               }),
               t.Object({
+                divisionId: t.Optional(DivisionIdSchema),
+                sessionId: t.Optional(t.String()),
                 drafts: t.Array(
                   t.Object({
+                    divisionId: t.Optional(DivisionIdSchema),
+                    sessionId: t.Optional(t.String()),
                     memberId: t.String(),
                     category: t.String(),
                     text: t.String(),
@@ -926,44 +1090,100 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             ]),
           },
           ({ body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
+            const batchDivisionId =
+              'divisionId' in body && body.divisionId
+                ? (cleanString(body.divisionId, 40) as DivisionId)
+                : undefined;
+            const batchSessionId =
+              'sessionId' in body ? body.sessionId : undefined;
             const draftsInput =
               'drafts' in body && Array.isArray(body.drafts) ? body.drafts : [body];
-            const added: LiveDraftActivity[] = [];
 
-            for (const raw of draftsInput) {
-              const item = raw as {
-                text?: unknown;
-                memberId?: unknown;
-                category?: unknown;
-                source?: unknown;
-              };
-              const text = cleanString(item?.text, 400);
-              const memberId = cleanString(item?.memberId, 80);
-              const category =
-                item?.category === 'completed' || item?.category === 'blocker'
-                  ? item.category
-                  : 'plan';
-              const source = item?.source === 'ai-extract' ? 'ai-extract' : 'manual';
-              if (text && memberId) {
-                const draft: LiveDraftActivity = {
+            if (draftsInput.length === 0) {
+              set.status = 400;
+              return { error: 'At least one draft activity is required.' };
+            }
+
+            return store.transact((draft) => {
+              const added: LiveDraftActivity[] = [];
+
+              for (const raw of draftsInput) {
+                const item = raw as {
+                  divisionId?: unknown;
+                  sessionId?: unknown;
+                  text?: unknown;
+                  memberId?: unknown;
+                  category?: unknown;
+                  source?: unknown;
+                };
+                const itemDivisionId = cleanString(
+                  item.divisionId ?? batchDivisionId,
+                  40
+                ) as DivisionId;
+                if (!ALLOWED_DIVISIONS.has(itemDivisionId)) {
+                  set.status = 400;
+                  return {
+                    commit: false,
+                    value: { error: 'Each draft must specify a valid divisionId.' },
+                  };
+                }
+
+                const rawSessionId =
+                  item.sessionId !== undefined ? item.sessionId : batchSessionId;
+                const sessionCheck = validateSessionOwnership(
+                  draft,
+                  itemDivisionId,
+                  rawSessionId
+                );
+                if (!sessionCheck.ok) {
+                  set.status = 400;
+                  return { commit: false, value: { error: sessionCheck.error } };
+                }
+
+                const text = cleanString(item.text, 400);
+                const memberId = cleanString(item.memberId, 80);
+                if (!text) {
+                  set.status = 400;
+                  return { commit: false, value: { error: 'Draft text is required.' } };
+                }
+                const owner = draft.members.find(
+                  (m) =>
+                    m.id === memberId &&
+                    m.divisionId === itemDivisionId &&
+                    m.active
+                );
+                if (!owner) {
+                  set.status = 400;
+                  return {
+                    commit: false,
+                    value: {
+                      error: 'Draft owner must be an active member of the selected division.',
+                    },
+                  };
+                }
+
+                const category =
+                  item.category === 'completed' || item.category === 'blocker'
+                    ? item.category
+                    : 'plan';
+                const source = item.source === 'ai-extract' ? 'ai-extract' : 'manual';
+                added.push({
                   id: `ld-${crypto.randomUUID().slice(0, 8)}`,
-                  memberId,
+                  divisionId: itemDivisionId,
+                  sessionId: sessionCheck.sessionId,
+                  memberId: owner.id,
+                  needsConfirmation: false,
                   category,
                   text,
                   selected: true,
                   source,
-                };
-                workspace.liveDrafts.push(draft);
-                added.push(draft);
+                });
               }
-            }
 
-            store.save();
-            set.status = 201;
-            return { drafts: added, workspace };
+              draft.liveDrafts.push(...added);
+              set.status = 201;
+              return { commit: true, value: { drafts: added, workspace: draft } };
+            });
           }
         )
 
@@ -974,26 +1194,100 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             body: t.Object({
               selected: t.Optional(t.Boolean()),
               text: t.Optional(t.String()),
+              memberId: t.Optional(t.String()),
             }),
           },
           ({ params, body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const id = cleanString(params.id, 80);
-            const draft = workspace.liveDrafts.find((d) => d.id === id);
-            if (!draft) {
-              set.status = 404;
-              return { error: 'Draft not found.' };
-            }
-            if (typeof body.selected === 'boolean') {
-              draft.selected = body.selected;
-            }
-            if (typeof body.text === 'string' && body.text.trim()) {
-              draft.text = cleanString(body.text, 400);
-            }
-            store.save();
-            return { draft, workspace };
+
+            return store.transact((draft) => {
+              const draftItem = draft.liveDrafts.find((d) => d.id === id);
+              if (!draftItem) {
+                set.status = 404;
+                return { commit: false, value: { error: 'Draft not found.' } };
+              }
+
+              const nextDraft = { ...draftItem };
+
+              if (body.memberId !== undefined) {
+                if (
+                  !draftItem.divisionId ||
+                  !ALLOWED_DIVISIONS.has(draftItem.divisionId)
+                ) {
+                  set.status = 400;
+                  return {
+                    commit: false,
+                    value: {
+                      error:
+                        'Legacy draft without a division cannot be assigned automatically.',
+                    },
+                  };
+                }
+                const nextMemberId = cleanString(body.memberId, 80);
+                const validOwner = draft.members.find(
+                  (m) =>
+                    m.id === nextMemberId &&
+                    m.divisionId === draftItem.divisionId &&
+                    m.active
+                );
+                if (!validOwner) {
+                  set.status = 400;
+                  return {
+                    commit: false,
+                    value: {
+                      error: 'Selected owner must be an active member of this division.',
+                    },
+                  };
+                }
+                nextDraft.memberId = validOwner.id;
+                nextDraft.needsConfirmation = false;
+              }
+
+              if (body.text !== undefined) {
+                const nextText = cleanString(body.text, 400);
+                if (!nextText) {
+                  set.status = 400;
+                  return {
+                    commit: false,
+                    value: { error: 'Draft text cannot be empty.' },
+                  };
+                }
+                nextDraft.text = nextText;
+              }
+
+              if (typeof body.selected === 'boolean') {
+                if (body.selected === true) {
+                  const hasDivisionAndSession =
+                    Boolean(nextDraft.divisionId) &&
+                    ALLOWED_DIVISIONS.has(nextDraft.divisionId as DivisionId) &&
+                    Boolean(nextDraft.sessionId);
+                  const validOwner =
+                    hasDivisionAndSession &&
+                    nextDraft.needsConfirmation !== true &&
+                    Boolean(nextDraft.memberId) &&
+                    draft.members.some(
+                      (m) =>
+                        m.id === nextDraft.memberId &&
+                        m.divisionId === nextDraft.divisionId &&
+                        m.active
+                    );
+                  if (!validOwner) {
+                    set.status = 400;
+                    return {
+                      commit: false,
+                      value: {
+                        error:
+                          'Confirm an active member from this division before selecting this draft.',
+                      },
+                    };
+                  }
+                }
+                nextDraft.selected = body.selected;
+              }
+
+              Object.assign(draftItem, nextDraft);
+              return { commit: true, value: { draft: draftItem, workspace: draft } };
+            });
           }
         )
 
@@ -1003,12 +1297,10 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
             body: t.Object({
               divisionId: DivisionIdSchema,
               date: t.String(),
+              sessionId: t.Optional(t.String()),
             }),
           },
           ({ body, set }) => {
-            store.assertWritable();
-            const workspace = store.getState();
-
             const divisionId = cleanString(body.divisionId, 40) as DivisionId;
             const date = cleanString(body.date, 20);
             if (!ALLOWED_DIVISIONS.has(divisionId) || !isValidIsoDate(date)) {
@@ -1016,59 +1308,107 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
               return { error: 'Invalid division or calendar date.' };
             }
 
-            const selectedDrafts = workspace.liveDrafts.filter((d) => d.selected);
-            if (selectedDrafts.length === 0) {
-              set.status = 400;
-              return { error: 'Select at least one draft activity to publish.' };
-            }
-
-            const byMember = new Map<string, LiveDraftActivity[]>();
-            for (const draft of selectedDrafts) {
-              const list = byMember.get(draft.memberId) ?? [];
-              list.push(draft);
-              byMember.set(draft.memberId, list);
-            }
-
-            for (const [memberId, items] of byMember.entries()) {
-              let entry = workspace.entries.find(
-                (e) =>
-                  e.memberId === memberId &&
-                  e.divisionId === divisionId &&
-                  e.date === date
+            return store.transact((draft) => {
+              const sessionCheck = validateSessionOwnership(
+                draft,
+                divisionId,
+                body.sessionId
               );
-              if (!entry) {
-                entry = {
-                  id: `e-${crypto.randomUUID().slice(0, 8)}`,
-                  memberId,
+              if (!sessionCheck.ok) {
+                set.status = 400;
+                return { commit: false, value: { error: sessionCheck.error } };
+              }
+              const targetSessionId = sessionCheck.sessionId;
+
+              const { matched: selectedDrafts, unconfirmed } =
+                selectPublishableLiveDrafts(
+                  draft.liveDrafts,
+                  draft.members,
                   divisionId,
-                  date,
-                  plans: [],
-                  completed: [],
-                  blockers: [],
-                  mood: 'focused',
-                  updatedAt: `${formatCurrentTimeShort()} Local`,
-                  source: 'ai-interview',
+                  targetSessionId
+                );
+
+              if (selectedDrafts.length === 0) {
+                set.status = 400;
+                return {
+                  commit: false,
+                  value: {
+                    error:
+                      'Select at least one confirmed draft activity in this division session to publish.',
+                  },
                 };
-                workspace.entries.push(entry);
               }
 
-              for (const item of items) {
-                const standupItem = {
-                  id: `pub-${crypto.randomUUID().slice(0, 6)}`,
-                  text: item.text,
-                  source: 'ai-interview' as const,
+              if (unconfirmed.length > 0) {
+                set.status = 400;
+                return {
+                  commit: false,
+                  value: {
+                    error:
+                      'All selected drafts must have a confirmed active member from this division before publishing.',
+                  },
                 };
-                if (item.category === 'plan') entry.plans.push(standupItem);
-                else if (item.category === 'completed') entry.completed.push(standupItem);
-                else entry.blockers.push(standupItem);
               }
-              entry.updatedAt = `${formatCurrentTimeShort()} Local`;
-              entry.source = 'ai-interview';
-            }
 
-            workspace.liveDrafts = workspace.liveDrafts.filter((d) => !d.selected);
-            store.save();
-            return { publishedCount: selectedDrafts.length, workspace };
+              const byMember = new Map<string, LiveDraftActivity[]>();
+              for (const item of selectedDrafts) {
+                const ownerId = item.memberId!;
+                const list = byMember.get(ownerId) ?? [];
+                list.push(item);
+                byMember.set(ownerId, list);
+              }
+
+              for (const [memberId, items] of byMember.entries()) {
+                let entry = draft.entries.find(
+                  (e) =>
+                    e.memberId === memberId &&
+                    e.divisionId === divisionId &&
+                    e.date === date
+                );
+                if (!entry) {
+                  entry = {
+                    id: `e-${crypto.randomUUID().slice(0, 8)}`,
+                    memberId,
+                    divisionId,
+                    date,
+                    plans: [],
+                    completed: [],
+                    blockers: [],
+                    mood: 'focused',
+                    updatedAt: `${formatCurrentTimeShort()} Local`,
+                    source: 'ai-interview',
+                  };
+                  draft.entries.push(entry);
+                }
+
+                for (const item of items) {
+                  const standupItem = {
+                    id: `pub-${crypto.randomUUID().slice(0, 6)}`,
+                    text: item.text,
+                    source: 'ai-interview' as const,
+                  };
+                  if (item.category === 'plan') entry.plans.push(standupItem);
+                  else if (item.category === 'completed')
+                    entry.completed.push(standupItem);
+                  else entry.blockers.push(standupItem);
+                }
+                entry.updatedAt = `${formatCurrentTimeShort()} Local`;
+                entry.source = 'ai-interview';
+              }
+
+              const publishedIds = new Set(selectedDrafts.map((d) => d.id));
+              draft.liveDrafts = draft.liveDrafts.filter(
+                (d) => !publishedIds.has(d.id)
+              );
+
+              return {
+                commit: true,
+                value: {
+                  publishedCount: selectedDrafts.length,
+                  workspace: draft,
+                },
+              };
+            });
           }
         )
 
@@ -1201,64 +1541,94 @@ export function createStandBoardApp(partialDeps?: Partial<StandBoardServerDeps>)
           '/ai/extract-standup',
           {
             body: t.Object({
-              divisionId: t.Optional(DivisionIdSchema),
+              divisionId: DivisionIdSchema,
+              sessionId: t.Optional(t.String()),
               transcript: t.Optional(t.String()),
             }),
           },
           async ({ body, set }) => {
             store.assertWritable();
-            const workspace = store.getState();
+            const snapshot = store.getState();
 
-            const divisionId = (cleanString(body.divisionId, 40) ||
-              'engineering') as DivisionId;
+            const divisionId = cleanString(body.divisionId, 40) as DivisionId;
+            if (!ALLOWED_DIVISIONS.has(divisionId)) {
+              set.status = 400;
+              return { error: 'Invalid division.' };
+            }
+
+            const sessionCheck = validateSessionOwnership(
+              snapshot,
+              divisionId,
+              body.sessionId
+            );
+            if (!sessionCheck.ok) {
+              set.status = 400;
+              return { error: sessionCheck.error };
+            }
+            const targetSessionId = sessionCheck.sessionId;
+
             const transcriptText = cleanString(body.transcript, 12000);
-            const members = workspace.members.filter(
+            const members = snapshot.members.filter(
               (m) => m.divisionId === divisionId && m.active
             );
 
+            // Strictly scope transcript extraction to the requested division + session.
             const sourceText =
               transcriptText ||
-              workspace.liveMessages
+              snapshot.liveMessages
+                .filter(
+                  (m) =>
+                    m.divisionId === divisionId && m.sessionId === targetSessionId
+                )
                 .map((m) => `${m.speakerName}: ${m.text}`)
                 .join('\n');
 
             if (!sourceText.trim()) {
               set.status = 400;
-              return { error: 'No transcript or conversation messages to extract from.' };
+              return {
+                error:
+                  'No transcript or conversation messages in this division session to extract from.',
+              };
             }
 
             try {
               const parsed = await gemini.extractStandup({ members, sourceText });
-              const validMemberIds = new Set(members.map((m) => m.id));
-              const fallbackMemberId = members[0]?.id ?? 'm-elena';
-              const extracted: LiveDraftActivity[] = [];
+              const pendingDrafts: LiveDraftActivity[] = [];
 
               for (const item of parsed.slice(0, 20)) {
                 const text = cleanString(item.text, 400);
                 if (!text) continue;
-                const memberId = validMemberIds.has(item.memberId)
-                  ? item.memberId
-                  : fallbackMemberId;
+
+                const resolved = resolveExtractedDraftOwner(item.memberId, members);
                 const category =
                   item.category === 'completed' || item.category === 'blocker'
                     ? item.category
                     : 'plan';
 
-                const draft: LiveDraftActivity = {
+                pendingDrafts.push({
                   id: `ld-${crypto.randomUUID().slice(0, 8)}`,
-                  memberId,
+                  divisionId,
+                  sessionId: targetSessionId,
+                  memberId: resolved.memberId,
+                  needsConfirmation: resolved.needsConfirmation,
                   category,
                   text,
-                  selected: true,
+                  selected: resolved.selected,
                   source: 'ai-extract',
-                };
-                workspace.liveDrafts.push(draft);
-                extracted.push(draft);
+                });
               }
 
-              store.save();
-              return { extracted, workspace };
+              return store.transact((draft) => {
+                draft.liveDrafts.push(...pendingDrafts);
+                return {
+                  commit: true,
+                  value: { extracted: pendingDrafts, workspace: draft },
+                };
+              });
             } catch (err) {
+              if (err instanceof WorkspaceRecoveryError) {
+                throw err;
+              }
               set.status = 500;
               return {
                 error: extractErrorMessage(err, 'Failed to extract standup items.'),

@@ -98,8 +98,17 @@ export interface MeetSpaceRecord {
   title: string;
 }
 
+export interface LiveSessionRecord {
+  id: string;
+  divisionId: DivisionId;
+  title: string;
+  createdAt: string;
+}
+
 export interface LiveSessionMessage {
   id: string;
+  divisionId?: DivisionId;
+  sessionId?: string;
   speakerId: string;
   speakerName: string;
   role: 'member' | 'ai-interviewer' | 'transcript';
@@ -109,7 +118,10 @@ export interface LiveSessionMessage {
 
 export interface LiveDraftActivity {
   id: string;
-  memberId: string;
+  divisionId?: DivisionId;
+  sessionId?: string;
+  memberId: string | null;
+  needsConfirmation?: boolean;
   category: 'plan' | 'completed' | 'blocker';
   text: string;
   selected: boolean;
@@ -125,6 +137,7 @@ export interface WorkspaceState {
   reminderLogs: ReminderLog[];
   holidays: HolidayItem[];
   meetSpaces: MeetSpaceRecord[];
+  liveSessions?: LiveSessionRecord[];
   liveMessages: LiveSessionMessage[];
   liveDrafts: LiveDraftActivity[];
 }

@@ -15,12 +15,15 @@ import {
   formatStandupSummaryText,
   getCarryOverTasks,
   getDailyMetrics,
+  getDefaultLiveSessionId,
   getMissingMembers,
   getMondayOfWeek,
   getWeekDates,
   isValidIsoDate,
   isValidMeetUrl,
   normalizeInterviewLanguage,
+  resolveExtractedDraftOwner,
+  selectPublishableLiveDrafts,
   validateStandupInput,
   validateTaskInput,
 } from './standupLogic';
@@ -225,6 +228,99 @@ test('theme helpers resolve stored preference, system fallback, and toggling saf
   assert.equal(getNextTheme('light'), 'dark');
   assert.equal(getNextTheme('dark'), 'light');
 });
+
+test('AI extracted owner resolver never guesses unknown, cross-division, or inactive owners', () => {
+  const seed = createSeedWorkspace();
+  const engActive = seed.members.filter((m) => m.divisionId === 'engineering' && m.active);
+
+  assert.deepEqual(resolveExtractedDraftOwner('m-marcus', engActive), {
+    memberId: 'm-marcus',
+    needsConfirmation: false,
+    selected: true,
+  });
+
+  // Unknown, blank, cross-division, inactive, or empty division all require confirmation
+  assert.deepEqual(resolveExtractedDraftOwner('m-unknown', engActive), {
+    memberId: null,
+    needsConfirmation: true,
+    selected: false,
+  });
+  assert.deepEqual(resolveExtractedDraftOwner('', engActive), {
+    memberId: null,
+    needsConfirmation: true,
+    selected: false,
+  });
+  assert.deepEqual(resolveExtractedDraftOwner('m-isra', engActive), {
+    memberId: null,
+    needsConfirmation: true,
+    selected: false,
+  });
+  assert.deepEqual(resolveExtractedDraftOwner('m-marcus', []), {
+    memberId: null,
+    needsConfirmation: true,
+    selected: false,
+  });
+});
+
+test('selectPublishableLiveDrafts strictly isolates by division, session, and confirmed ownership', () => {
+  const seed = createSeedWorkspace();
+  const defaultEng = getDefaultLiveSessionId('engineering');
+  const drafts = [
+    {
+      id: 'd-eng-ok',
+      divisionId: 'engineering' as const,
+      sessionId: defaultEng,
+      memberId: 'm-marcus',
+      needsConfirmation: false,
+      selected: true,
+    },
+    {
+      id: 'd-eng-other-session',
+      divisionId: 'engineering' as const,
+      sessionId: 'session-engineering-sprint2',
+      memberId: 'm-hana',
+      needsConfirmation: false,
+      selected: true,
+    },
+    {
+      id: 'd-ops',
+      divisionId: 'm2mpd' as const,
+      sessionId: getDefaultLiveSessionId('m2mpd'),
+      memberId: 'm-isra',
+      needsConfirmation: false,
+      selected: true,
+    },
+    {
+      id: 'd-legacy-ambiguous',
+      memberId: 'm-marcus',
+      selected: true,
+    },
+    {
+      id: 'd-eng-unconfirmed',
+      divisionId: 'engineering' as const,
+      sessionId: defaultEng,
+      memberId: null,
+      needsConfirmation: true,
+      selected: true,
+    },
+  ];
+
+  const result = selectPublishableLiveDrafts(
+    drafts,
+    seed.members,
+    'engineering',
+    defaultEng
+  );
+  assert.deepEqual(
+    result.matched.map((d) => d.id),
+    ['d-eng-ok', 'd-eng-unconfirmed']
+  );
+  assert.deepEqual(
+    result.unconfirmed.map((d) => d.id),
+    ['d-eng-unconfirmed']
+  );
+});
+
 
 
 

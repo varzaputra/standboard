@@ -258,21 +258,27 @@ export function createGeminiService(): GeminiService {
 
     async extractStandup({ members, sourceText }) {
       const ai = getGeminiClient();
+      const memberLines =
+        members.length > 0
+          ? members.map((m) => `- id: "${m.id}", name: "${m.name}"`).join('\n')
+          : '(No active members in this division)';
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
-        contents: `Extract structured daily standup items from the following remote standup conversation.\nValid team members:\n${members
-          .map((m) => `- id: "${m.id}", name: "${m.name}"`)
-          .join('\n')}\n\nConversation / Transcript:\n${sourceText}`,
+        contents: `Extract structured daily standup items from the following remote standup conversation.\nValid active division members:\n${memberLines}\n\nConversation / Transcript:\n${sourceText}`,
         config: {
           systemInstruction:
-            'Extract clear, actionable daily standup items categorized strictly as "completed", "plan", or "blocker". Map each item to the closest matching memberId from the provided valid team members list (or the first memberId if speaker is ambiguous). Preserve the original language of each speaker update (for example, keep Bahasa Indonesia items in Bahasa Indonesia).',
+            'Extract clear, actionable daily standup items categorized strictly as "completed", "plan", or "blocker". Set memberId ONLY when the speaker is unambiguously identified and matches one of the valid active division members listed above. If the speaker is unknown, missing, ambiguous (for example, a first name shared by multiple members or unclear attribution), or if no active members are listed, set memberId to "" (empty string). NEVER guess an owner or fall back to the first member in the list. Preserve the original language of each speaker update (for example, keep Bahasa Indonesia items in Bahasa Indonesia).',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.ARRAY,
             items: {
               type: Type.OBJECT,
               properties: {
-                memberId: { type: Type.STRING },
+                memberId: {
+                  type: Type.STRING,
+                  description:
+                    'Exact id from the valid active division members list, or "" if unknown, missing, or ambiguous.',
+                },
                 category: {
                   type: Type.STRING,
                   description: 'One of: completed, plan, blocker',

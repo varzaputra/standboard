@@ -21,6 +21,7 @@ import type {
   Division,
   LiveDraftActivity,
   LiveSessionMessage,
+  LiveSessionRecord,
   MeetSpaceRecord,
   TeamMember,
 } from '../types/standup';
@@ -50,6 +51,10 @@ interface StandupLiveViewProps {
   division: Division;
   selectedDate: string;
   members: TeamMember[];
+  sessions: LiveSessionRecord[];
+  activeSessionId: string;
+  onSelectSession: (sessionId: string) => void;
+  onCreateSession: (title?: string) => Promise<void>;
   messages: LiveSessionMessage[];
   drafts: LiveDraftActivity[];
   meetSpaces: MeetSpaceRecord[];
@@ -64,7 +69,10 @@ interface StandupLiveViewProps {
     category: LiveDraftActivity['category'];
     text: string;
   }) => Promise<void>;
-  onToggleDraft: (id: string, selected: boolean) => Promise<void>;
+  onUpdateDraft: (
+    id: string,
+    payload: { selected?: boolean; memberId?: string; text?: string }
+  ) => Promise<void>;
   onPublishDrafts: () => Promise<number>;
   onWorkspaceUpdate: (ws: import('../types/standup').WorkspaceState) => void;
   // Google Meet Workspace Integration
@@ -94,12 +102,16 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   division,
   selectedDate,
   members,
+  sessions,
+  activeSessionId,
+  onSelectSession,
+  onCreateSession,
   messages,
   drafts,
   meetSpaces,
   onPostMessage,
   onAddDraft,
-  onToggleDraft,
+  onUpdateDraft,
   onPublishDrafts,
   onWorkspaceUpdate,
   googleUser,
@@ -135,6 +147,12 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     elapsedSec % 60
   ).padStart(2, '0')}`;
 
+  // Concurrent session creation form
+  const [showNewSessionForm, setShowNewSessionForm] = useState(false);
+  const [newSessionTitle, setNewSessionTitle] = useState('');
+  const [creatingSession, setCreatingSession] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+
   // Room text composer
   const [composerText, setComposerText] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
@@ -154,8 +172,10 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   const [showManualDraft, setShowManualDraft] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   // Google Meet room title & copy state
   const [meetTitle, setMeetTitle] = useState(
@@ -266,6 +286,31 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     setTranscribeStatus('idle');
     setInterimTranscript('');
   };
+
+  useEffect(() => {
+    cleanupInterviewResources();
+    cleanupTranscribeResources();
+    setInterviewStatus('idle');
+    setTranscribeStatus('idle');
+    setInterviewError(null);
+    setTranscribeError(null);
+    setUploadError(null);
+    setExtractError(null);
+    setDraftError(null);
+    setPublishError(null);
+    setPublishNotice(null);
+    setSessionError(null);
+    setInterviewTurns([]);
+    setInterimTranscript('');
+    setFinalTranscript('');
+    setComposerText('');
+    setShowNewSessionForm(false);
+    setNewSessionTitle('');
+  }, [division.id, activeSessionId]);
+
+  useEffect(() => {
+    setMeetTitle(`${division.name} Daily Standup`);
+  }, [division.name]);
 
   useEffect(() => {
     return () => {
@@ -594,19 +639,40 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     }
   };
 
+  const handleCreateSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingSession(true);
+    setSessionError(null);
+    try {
+      await onCreateSession(newSessionTitle.trim() || undefined);
+      setNewSessionTitle('');
+      setShowNewSessionForm(false);
+    } catch (err) {
+      setSessionError(
+        err instanceof Error ? err.message : 'Could not create live session.'
+      );
+    } finally {
+      setCreatingSession(false);
+    }
+  };
+
   const handleExtractFromTranscript = async () => {
     setExtracting(true);
     setExtractError(null);
     try {
-      const extraTranscript = [
-        ...messages.map((m) => `${m.speakerName}: ${m.text}`),
-        finalTranscript.trim() ? `${activeMember?.name ?? 'Speaker'}: ${finalTranscript}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const localDictation = finalTranscript.trim();
+      const transcriptOverride = localDictation
+        ? [
+            ...messages.map((m) => `${m.speakerName}: ${m.text}`),
+            `${activeMember?.name ?? 'Speaker'}: ${localDictation}`,
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : undefined;
       const res = await workspaceApi.extractStandupDrafts(
         division.id,
-        extraTranscript
+        transcriptOverride,
+        activeSessionId
       );
       onWorkspaceUpdate(res.workspace);
     } catch (err) {
@@ -621,26 +687,57 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
   const handleAddManualDraft = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualDraftText.trim() || !activeMember) return;
-    await onAddDraft({
-      memberId: activeMember.id,
-      category: manualDraftCategory,
-      text: manualDraftText.trim(),
-    });
-    setManualDraftText('');
-    setShowManualDraft(false);
+    setDraftError(null);
+    try {
+      await onAddDraft({
+        memberId: activeMember.id,
+        category: manualDraftCategory,
+        text: manualDraftText.trim(),
+      });
+      setManualDraftText('');
+      setShowManualDraft(false);
+    } catch (err) {
+      setDraftError(
+        err instanceof Error ? err.message : 'Could not add draft activity.'
+      );
+    }
+  };
+
+  const handleUpdateDraftItem = async (
+    id: string,
+    patch: { selected?: boolean; memberId?: string; text?: string }
+  ) => {
+    setDraftError(null);
+    try {
+      await onUpdateDraft(id, patch);
+    } catch (err) {
+      setDraftError(
+        err instanceof Error ? err.message : 'Could not update draft activity.'
+      );
+    }
   };
 
   const handlePublish = async () => {
     setPublishing(true);
     setPublishNotice(null);
+    setPublishError(null);
     try {
       const count = await onPublishDrafts();
       setPublishNotice(`Published ${count} standup item(s) to today's board.`);
       setTimeout(() => setPublishNotice(null), 4000);
+    } catch (err) {
+      setPublishError(
+        err instanceof Error ? err.message : 'Could not publish selected drafts.'
+      );
     } finally {
       setPublishing(false);
     }
   };
+
+  const activeMemberIds = useMemo(
+    () => new Set(activeMembers.map((m) => m.id)),
+    [activeMembers]
+  );
 
   const visibleDrafts = useMemo(
     () =>
@@ -650,7 +747,20 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
     [drafts, draftFilter, activeMember]
   );
 
-  const selectedDraftsCount = drafts.filter((d) => d.selected).length;
+  const unconfirmedDraftsCount = drafts.filter(
+    (d) =>
+      Boolean(d.needsConfirmation) ||
+      !d.memberId ||
+      !activeMemberIds.has(d.memberId)
+  ).length;
+
+  const selectedDraftsCount = drafts.filter(
+    (d) =>
+      d.selected &&
+      !d.needsConfirmation &&
+      typeof d.memberId === 'string' &&
+      activeMemberIds.has(d.memberId)
+  ).length;
   const divisionMeetSpaces = meetSpaces.filter(
     (s) => s.divisionId === division.id && isValidMeetUrl(s.meetingUri)
   );
@@ -698,49 +808,140 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
         </div>
       )}
 
-      {/* Session Roster & Speaker Persona Bar */}
-      <section className="flex flex-col gap-3 rounded-2xl border border-[#E6E4DD] bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3 overflow-x-auto pb-0.5 sm:pb-0">
-          <span className="text-xs font-semibold text-[#6B7973] whitespace-nowrap">
-            Session Team
-          </span>
-          <div className="flex items-center -space-x-1.5">
-            {activeMembers.map((m) => (
-              <span
-                key={m.id}
-                title={`${m.name} (${m.role})`}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-white text-[11px] font-bold"
-                style={{ backgroundColor: m.avatarBg, color: m.avatarText }}
-              >
-                {m.initials}
-              </span>
-            ))}
+      {publishError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+        >
+          {publishError}
+        </div>
+      )}
+
+      {/* Session Roster, Concurrent Session Switcher & Speaker Persona Bar */}
+      <section className="space-y-3 rounded-2xl border border-[#E6E4DD] bg-white px-4 py-3.5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3 overflow-x-auto pb-0.5 lg:pb-0">
+            <span className="text-xs font-semibold text-[#6B7973] whitespace-nowrap">
+              Session Team
+            </span>
+            <div className="flex items-center -space-x-1.5">
+              {activeMembers.map((m) => (
+                <span
+                  key={m.id}
+                  title={`${m.name} (${m.role})`}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-white text-[11px] font-bold"
+                  style={{ backgroundColor: m.avatarBg, color: m.avatarText }}
+                >
+                  {m.initials}
+                </span>
+              ))}
+            </div>
+            <span className="text-xs text-[#6B7973] whitespace-nowrap tabular-nums">
+              {activeMembers.length} active
+            </span>
           </div>
-          <span className="text-xs text-[#6B7973] whitespace-nowrap tabular-nums">
-            {activeMembers.length} active
-          </span>
+
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="live-session-select"
+                className="text-xs font-medium text-[#6B7973] whitespace-nowrap"
+              >
+                Live Session
+              </label>
+              <select
+                id="live-session-select"
+                value={activeSessionId}
+                onChange={(e) => onSelectSession(e.target.value)}
+                className="min-h-[38px] min-w-0 flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none sm:flex-initial"
+              >
+                {sessions.map((sess) => (
+                  <option key={sess.id} value={sess.id}>
+                    {sess.title}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setShowNewSessionForm((prev) => !prev)}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#DCDAD2] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0B6B53] hover:bg-[#FAF9F5] whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                New Session
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <label
+                htmlFor="live-speaker-select"
+                className="text-xs font-medium text-[#6B7973] whitespace-nowrap"
+              >
+                Speaking as
+              </label>
+              <select
+                id="live-speaker-select"
+                value={activeMember?.id ?? ''}
+                onChange={(e) => setActiveMemberId(e.target.value)}
+                disabled={activeMembers.length === 0}
+                className="min-h-[38px] flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none disabled:opacity-50 sm:flex-initial"
+              >
+                {activeMembers.length === 0 ? (
+                  <option value="">No active members</option>
+                ) : (
+                  activeMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          <label
-            htmlFor="live-speaker-select"
-            className="text-xs font-medium text-[#6B7973] whitespace-nowrap"
+        {showNewSessionForm && (
+          <form
+            onSubmit={(e) => void handleCreateSession(e)}
+            className="flex flex-col gap-2 border-t border-[#F0EFEA] pt-3 sm:flex-row sm:items-center"
           >
-            Speaking as
-          </label>
-          <select
-            id="live-speaker-select"
-            value={activeMember?.id ?? ''}
-            onChange={(e) => setActiveMemberId(e.target.value)}
-            className="min-h-[38px] flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none sm:flex-initial"
+            <input
+              type="text"
+              value={newSessionTitle}
+              onChange={(e) => setNewSessionTitle(e.target.value)}
+              placeholder={`New ${division.name} session title (e.g. Release Triage)...`}
+              aria-label="New live session title"
+              className="min-w-0 flex-1 rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-xs text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+            />
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewSessionForm(false);
+                  setSessionError(null);
+                }}
+                className="min-h-[36px] rounded-xl border border-[#DCDAD2] bg-white px-3 py-1.5 text-xs font-medium text-[#52605A] hover:bg-[#FAF9F5]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingSession}
+                className="min-h-[36px] rounded-xl bg-[#0B6B53] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#085441] disabled:opacity-50"
+              >
+                {creatingSession ? 'Creating...' : 'Create Session'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {sessionError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
           >
-            {activeMembers.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </div>
+            {sessionError}
+          </div>
+        )}
       </section>
 
       {/* Top Row: Google Meet Video Standup + AI Voice Interviewer */}
@@ -1137,28 +1338,34 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
             ref={feedContainerRef}
             className="flex-1 space-y-3 overflow-y-auto p-3.5 max-h-[320px] sm:max-h-[380px] sm:p-5"
           >
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`rounded-xl border px-4 py-3 ${
-                  msg.role === 'ai-interviewer'
-                    ? 'border-[#D2E8DF] bg-[#F1FAF6]'
-                    : msg.role === 'transcript'
-                    ? 'border-sky-200/80 bg-sky-50/50'
-                    : 'border-[#ECEAE3] bg-[#FCFBF9]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-[#17211D]">{msg.speakerName}</span>
-                  <span className="font-mono text-[11px] text-[#7A8782] tabular-nums">
-                    {msg.timestamp}
-                  </span>
+            {messages.length === 0 ? (
+              <p className="rounded-xl bg-[#FAF9F5] px-4 py-8 text-center text-xs text-[#6B7973]">
+                No updates in this {division.name} session yet. Post a message below or start an AI voice interview.
+              </p>
+            ) : (
+              messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`rounded-xl border px-4 py-3 ${
+                    msg.role === 'ai-interviewer'
+                      ? 'border-[#D2E8DF] bg-[#F1FAF6]'
+                      : msg.role === 'transcript'
+                      ? 'border-sky-200/80 bg-sky-50/50'
+                      : 'border-[#ECEAE3] bg-[#FCFBF9]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-[#17211D]">{msg.speakerName}</span>
+                    <span className="font-mono text-[11px] text-[#7A8782] tabular-nums">
+                      {msg.timestamp}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm leading-relaxed text-[#26322D]">
+                    {msg.text}
+                  </p>
                 </div>
-                <p className="mt-1 text-sm leading-relaxed text-[#26322D]">
-                  {msg.text}
-                </p>
-              </div>
-            ))}
+              ))
+            )}
           </div>
 
           {/* Room Message Composer */}
@@ -1259,33 +1466,65 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
               </div>
             </div>
 
+            {draftError && (
+              <div
+                role="alert"
+                className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+              >
+                {draftError}
+              </div>
+            )}
+
+            {unconfirmedDraftsCount > 0 && (
+              <div
+                role="status"
+                className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
+              >
+                {unconfirmedDraftsCount} draft(s) marked{' '}
+                <strong>Perlu konfirmasi</strong>. Assign an active {division.name}{' '}
+                member before selecting or publishing.
+              </div>
+            )}
+
             <div className="mt-3.5 space-y-2 max-h-64 overflow-y-auto">
               {visibleDrafts.length === 0 ? (
                 <p className="rounded-xl bg-[#FAF9F5] px-4 py-6 text-center text-xs text-[#6B7973]">
-                  No draft activities yet. Extract from the room transcript or add one manually.
+                  No draft activities in this session yet. Extract from the room transcript or add one manually.
                 </p>
               ) : (
                 visibleDrafts.map((draft) => {
-                  const owner = members.find((m) => m.id === draft.memberId);
+                  const owner = draft.memberId
+                    ? activeMembers.find((m) => m.id === draft.memberId)
+                    : undefined;
+                  const needsConfirmation = Boolean(
+                    draft.needsConfirmation || !owner
+                  );
                   return (
-                    <label
+                    <div
                       key={draft.id}
-                      className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#ECEAE3] bg-[#FCFBF9] p-3 hover:border-[#D2CFC5]"
+                      className={`flex items-start gap-3 rounded-xl border p-3 transition-colors ${
+                        needsConfirmation
+                          ? 'border-amber-200 bg-amber-50/60'
+                          : 'border-[#ECEAE3] bg-[#FCFBF9] hover:border-[#D2CFC5]'
+                      }`}
                     >
                       <input
                         type="checkbox"
-                        checked={draft.selected}
+                        aria-label={`Select draft: ${draft.text}`}
+                        checked={draft.selected && !needsConfirmation}
+                        disabled={needsConfirmation}
                         onChange={(e) =>
-                          void onToggleDraft(draft.id, e.target.checked)
+                          void handleUpdateDraftItem(draft.id, {
+                            selected: e.target.checked,
+                          })
                         }
-                        className="mt-0.5 h-4 w-4 rounded accent-[#0B6B53]"
+                        className="mt-0.5 h-4 w-4 rounded accent-[#0B6B53] disabled:cursor-not-allowed disabled:opacity-50"
                       />
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="text-xs font-semibold text-[#17211D]">
                           {draft.text}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-[#6B7973]">
-                          {owner?.name ?? 'Team'} ·{' '}
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6B7973]">
                           <span
                             className={
                               draft.category === 'blocker'
@@ -1301,9 +1540,37 @@ export const StandupLiveView: React.FC<StandupLiveViewProps> = ({
                               ? 'Completed'
                               : 'Blocker'}
                           </span>
+                          {needsConfirmation && (
+                            <span className="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Perlu konfirmasi
+                            </span>
+                          )}
+                          <select
+                            aria-label={`Owner for draft: ${draft.text}`}
+                            value={owner?.id ?? ''}
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                void handleUpdateDraftItem(draft.id, {
+                                  memberId: e.target.value,
+                                });
+                              }
+                            }}
+                            className="rounded-lg border border-[#DCDAD2] bg-white px-2 py-0.5 text-[11px] font-medium text-[#17211D] focus:border-[#0B6B53] focus:outline-none"
+                          >
+                            {!owner && (
+                              <option value="" disabled>
+                                Pilih pemilik ({division.name})...
+                              </option>
+                            )}
+                            {activeMembers.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       </div>
-                    </label>
+                    </div>
                   );
                 })
               )}

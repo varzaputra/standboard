@@ -4,6 +4,7 @@ import type {
   DivisionId,
   LiveDraftActivity,
   LiveSessionMessage,
+  LiveSessionRecord,
   ReminderConfig,
   ReminderLog,
   StandupEntry,
@@ -191,7 +192,17 @@ export const workspaceApi = {
       await edenClient.api['meet-spaces'].post(payload)
     ),
 
+  createLiveSession: async (payload: {
+    divisionId: DivisionId;
+    title?: string;
+  }) =>
+    unwrapEden<{ session: LiveSessionRecord; workspace: WorkspaceState }>(
+      await edenClient.api.live.sessions.post(payload)
+    ),
+
   postLiveMessage: async (payload: {
+    divisionId: DivisionId;
+    sessionId?: string;
     speakerId: string;
     speakerName: string;
     role: LiveSessionMessage['role'];
@@ -202,6 +213,8 @@ export const workspaceApi = {
     ),
 
   addLiveDraft: async (payload: {
+    divisionId: DivisionId;
+    sessionId?: string;
     memberId: string;
     category: LiveDraftActivity['category'];
     text: string;
@@ -213,15 +226,21 @@ export const workspaceApi = {
 
   updateLiveDraft: async (
     id: string,
-    payload: Partial<Pick<LiveDraftActivity, 'selected' | 'text'>>
+    payload: Partial<Pick<LiveDraftActivity, 'selected' | 'text'>> & {
+      memberId?: string;
+    }
   ) =>
     unwrapEden<{ workspace: WorkspaceState }>(
       await edenClient.api.live.drafts({ id }).patch(payload)
     ),
 
-  publishLiveDrafts: async (divisionId: DivisionId, date: string) =>
+  publishLiveDrafts: async (
+    divisionId: DivisionId,
+    date: string,
+    sessionId?: string
+  ) =>
     unwrapEden<{ publishedCount: number; workspace: WorkspaceState }>(
-      await edenClient.api.live.publish.post({ divisionId, date })
+      await edenClient.api.live.publish.post({ divisionId, date, sessionId })
     ),
 
   // Gemini AI endpoints
@@ -245,9 +264,17 @@ export const workspaceApi = {
       generatedAt: string;
     }>(await edenClient.api.ai['velocity-analysis'].post({ divisionId, date })),
 
-  extractStandupDrafts: async (divisionId: DivisionId, transcript?: string) =>
+  extractStandupDrafts: async (
+    divisionId: DivisionId,
+    transcript?: string,
+    sessionId?: string
+  ) =>
     unwrapEden<{ extracted: LiveDraftActivity[]; workspace: WorkspaceState }>(
-      await edenClient.api.ai['extract-standup'].post({ divisionId, transcript })
+      await edenClient.api.ai['extract-standup'].post({
+        divisionId,
+        transcript,
+        sessionId,
+      })
     ),
 
   transcribeAudioFile: async (audioBase64: string, mimeType: string) =>

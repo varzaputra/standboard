@@ -6,6 +6,7 @@ import type {
   GoogleTaskItem,
   LiveDraftActivity,
   LiveSessionMessage,
+  LiveSessionRecord,
   ReminderConfig,
   StandupEntry,
   TaskItem,
@@ -13,7 +14,11 @@ import type {
   TaskStatus,
   WorkspaceState,
 } from './types/standup';
-import { getDailyMetrics, getMissingMembers } from './utils/standupLogic';
+import {
+  getDailyMetrics,
+  getDefaultLiveSessionId,
+  getMissingMembers,
+} from './utils/standupLogic';
 import { WorkspaceApiError, workspaceApi } from './services/workspaceApi';
 import {
   createGoogleMeetSpace,
@@ -50,6 +55,13 @@ export default function App() {
 
   const [activeNav, setActiveNav] = useState<NavSection>('standup');
   const [activeDivisionId, setActiveDivisionId] = useState<DivisionId>('engineering');
+  const [activeLiveSessionByDivision, setActiveLiveSessionByDivision] = useState<
+    Record<DivisionId, string>
+  >({
+    engineering: getDefaultLiveSessionId('engineering'),
+    m2mpd: getDefaultLiveSessionId('m2mpd'),
+    design: getDefaultLiveSessionId('design'),
+  });
   const [selectedDate, setSelectedDate] = useState<string>(DEFAULT_TODAY);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { theme, toggleTheme } = useTheme();
@@ -317,6 +329,50 @@ export default function App() {
     );
   }, [workspace, activeDivisionId]);
 
+  const activeDivisionSessions: LiveSessionRecord[] = useMemo(() => {
+    const defaultId = getDefaultLiveSessionId(activeDivisionId);
+    const matching = (workspace?.liveSessions ?? []).filter(
+      (s) => s.divisionId === activeDivisionId
+    );
+    if (matching.length > 0) {
+      return matching;
+    }
+    return [
+      {
+        id: defaultId,
+        divisionId: activeDivisionId,
+        title: `${activeDivision?.name ?? activeDivisionId} Main Session`,
+        createdAt: '',
+      },
+    ];
+  }, [workspace?.liveSessions, activeDivisionId, activeDivision?.name]);
+
+  const activeLiveSessionId = useMemo(() => {
+    const preferred = activeLiveSessionByDivision[activeDivisionId];
+    if (preferred && activeDivisionSessions.some((s) => s.id === preferred)) {
+      return preferred;
+    }
+    return activeDivisionSessions[0]?.id ?? getDefaultLiveSessionId(activeDivisionId);
+  }, [activeLiveSessionByDivision, activeDivisionId, activeDivisionSessions]);
+
+  const scopedLiveMessages = useMemo(() => {
+    if (!workspace) return [];
+    return workspace.liveMessages.filter(
+      (m) =>
+        m.divisionId === activeDivisionId &&
+        m.sessionId === activeLiveSessionId
+    );
+  }, [workspace, activeDivisionId, activeLiveSessionId]);
+
+  const scopedLiveDrafts = useMemo(() => {
+    if (!workspace) return [];
+    return workspace.liveDrafts.filter(
+      (d) =>
+        d.divisionId === activeDivisionId &&
+        d.sessionId === activeLiveSessionId
+    );
+  }, [workspace, activeDivisionId, activeLiveSessionId]);
+
   const aiChat = useAiAssistantChat(activeDivision);
 
   const todayMetrics = useMemo(() => {
@@ -546,8 +602,27 @@ export default function App() {
               division={activeDivision}
               selectedDate={selectedDate}
               members={workspace.members}
-              messages={workspace.liveMessages}
-              drafts={workspace.liveDrafts}
+              sessions={activeDivisionSessions}
+              activeSessionId={activeLiveSessionId}
+              onSelectSession={(sessionId) =>
+                setActiveLiveSessionByDivision((prev) => ({
+                  ...prev,
+                  [activeDivisionId]: sessionId,
+                }))
+              }
+              onCreateSession={async (title) => {
+                const res = await workspaceApi.createLiveSession({
+                  divisionId: activeDivisionId,
+                  title,
+                });
+                setWorkspace(res.workspace);
+                setActiveLiveSessionByDivision((prev) => ({
+                  ...prev,
+                  [activeDivisionId]: res.session.id,
+                }));
+              }}
+              messages={scopedLiveMessages}
+              drafts={scopedLiveDrafts}
               meetSpaces={workspace.meetSpaces}
               onPostMessage={async (payload: {
                 speakerId: string;
@@ -555,7 +630,11 @@ export default function App() {
                 role: LiveSessionMessage['role'];
                 text: string;
               }) => {
-                const res = await workspaceApi.postLiveMessage(payload);
+                const res = await workspaceApi.postLiveMessage({
+                  ...payload,
+                  divisionId: activeDivisionId,
+                  sessionId: activeLiveSessionId,
+                });
                 setWorkspace(res.workspace);
               }}
               onAddDraft={async (payload: {
@@ -563,17 +642,22 @@ export default function App() {
                 category: LiveDraftActivity['category'];
                 text: string;
               }) => {
-                const res = await workspaceApi.addLiveDraft(payload);
+                const res = await workspaceApi.addLiveDraft({
+                  ...payload,
+                  divisionId: activeDivisionId,
+                  sessionId: activeLiveSessionId,
+                });
                 setWorkspace(res.workspace);
               }}
-              onToggleDraft={async (id, selected) => {
-                const res = await workspaceApi.updateLiveDraft(id, { selected });
+              onUpdateDraft={async (id, patch) => {
+                const res = await workspaceApi.updateLiveDraft(id, patch);
                 setWorkspace(res.workspace);
               }}
               onPublishDrafts={async () => {
                 const res = await workspaceApi.publishLiveDrafts(
                   activeDivisionId,
-                  selectedDate
+                  selectedDate,
+                  activeLiveSessionId
                 );
                 setWorkspace(res.workspace);
                 return res.publishedCount;

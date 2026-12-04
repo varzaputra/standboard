@@ -759,9 +759,31 @@ export function createSeedWorkspace(): WorkspaceState {
       { date: '2027-01-01', label: 'New Year Holiday' },
     ],
     meetSpaces: [],
+    liveSessions: [
+      {
+        id: 'session-engineering-default',
+        divisionId: 'engineering',
+        title: 'Product & Engineering Main Session',
+        createdAt: '2026-12-03T09:00:00Z',
+      },
+      {
+        id: 'session-m2mpd-default',
+        divisionId: 'm2mpd',
+        title: 'Operations & Field Main Session',
+        createdAt: '2026-12-03T08:30:00Z',
+      },
+      {
+        id: 'session-design-default',
+        divisionId: 'design',
+        title: 'Design & Mobile Main Session',
+        createdAt: '2026-12-03T09:30:00Z',
+      },
+    ],
     liveMessages: [
       {
         id: 'lm-1',
+        divisionId: 'engineering',
+        sessionId: 'session-engineering-default',
         speakerId: 'ai',
         speakerName: 'StandBoard AI Interviewer',
         role: 'ai-interviewer',
@@ -770,6 +792,8 @@ export function createSeedWorkspace(): WorkspaceState {
       },
       {
         id: 'lm-2',
+        divisionId: 'engineering',
+        sessionId: 'session-engineering-default',
         speakerId: 'm-marcus',
         speakerName: 'Marcus Chen',
         role: 'member',
@@ -778,6 +802,8 @@ export function createSeedWorkspace(): WorkspaceState {
       },
       {
         id: 'lm-3',
+        divisionId: 'engineering',
+        sessionId: 'session-engineering-default',
         speakerId: 'm-hana',
         speakerName: 'Hana Takahashi',
         role: 'member',
@@ -788,7 +814,10 @@ export function createSeedWorkspace(): WorkspaceState {
     liveDrafts: [
       {
         id: 'ld-1',
+        divisionId: 'engineering',
+        sessionId: 'session-engineering-default',
         memberId: 'm-marcus',
+        needsConfirmation: false,
         category: 'completed',
         text: 'Merged zero-downtime audit migration',
         selected: true,
@@ -796,7 +825,10 @@ export function createSeedWorkspace(): WorkspaceState {
       },
       {
         id: 'ld-2',
+        divisionId: 'engineering',
+        sessionId: 'session-engineering-default',
         memberId: 'm-marcus',
+        needsConfirmation: false,
         category: 'plan',
         text: 'Roll out webhook retry queue with backoff',
         selected: true,
@@ -804,7 +836,10 @@ export function createSeedWorkspace(): WorkspaceState {
       },
       {
         id: 'ld-3',
+        divisionId: 'engineering',
+        sessionId: 'session-engineering-default',
         memberId: 'm-marcus',
+        needsConfirmation: false,
         category: 'blocker',
         text: 'Waiting on security team outbound IP allowlist',
         selected: true,

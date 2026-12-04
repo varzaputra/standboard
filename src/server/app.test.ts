@@ -640,3 +640,603 @@ describe('WebSocket authentication & mock-Gemini disconnect lifecycle (/ws/live-
     });
   }
 });
+
+describe('RFC #8: Live Board isolation, atomic store failure protection, and AI owner confirmation', () => {
+  test('isolates Live Board messages, AI extraction, and publishing across divisions, concurrent sessions, and legacy drafts', async () => {
+    const seed = createSeedWorkspace();
+    // Add a legacy draft with no divisionId or sessionId and clear default drafts for clean assertion
+    seed.liveMessages = [];
+    seed.liveDrafts = [
+      {
+        id: 'ld-legacy-ambiguous',
+        memberId: 'm-marcus',
+        category: 'plan',
+        text: 'Legacy draft without division or session',
+        selected: true,
+        source: 'manual',
+      },
+    ];
+
+    const extractCalls: Array<{ sourceText: string; memberIds: string[] }> = [];
+    const store = createMemoryWorkspaceStore(seed);
+    const app = createStandBoardApp({
+      store,
+      gemini: createStubGeminiService({
+        extractStandup: async ({ members, sourceText }) => {
+          extractCalls.push({
+            sourceText,
+            memberIds: members.map((m) => m.id),
+          });
+          return [
+            {
+              memberId: 'm-hana',
+              category: 'plan',
+              text: 'Review sprint B telemetry dashboard',
+            },
+          ];
+        },
+      }),
+      verifyWsAuth: createTokenAuthVerifier(),
+    });
+
+    // 1. Create a second concurrent Engineering session
+    const createSessRes = await app.handle(
+      new Request('http://localhost/api/live/sessions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          divisionId: 'engineering',
+          title: 'Platform Triage',
+        }),
+      })
+    );
+    expect(createSessRes.status).toBe(201);
+    const { session: engSessionB } = (await createSessRes.json()) as {
+      session: { id: string; divisionId: string };
+    };
+
+    const engDefaultSessionId = 'session-engineering-default';
+    const opsDefaultSessionId = 'session-m2mpd-default';
+
+    // 2. Server-side validation rejects cross-division speaker/owner/session
+    const crossMsg = await app.handle(
+      new Request('http://localhost/api/live/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          divisionId: 'engineering',
+          sessionId: engDefaultSessionId,
+          speakerId: 'm-isra',
+          role: 'member',
+          text: 'Should be rejected across divisions',
+        }),
+      })
+    );
+    expect(crossMsg.status).toBe(400);
+
+    const crossDraft = await app.handle(
+      new Request('http://localhost/api/live/drafts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          divisionId: 'engineering',
+          sessionId: engDefaultSessionId,
+          memberId: 'm-isra',
+          category: 'plan',
+          text: 'Cross division draft should fail',
+        }),
+      })
+    );
+    expect(crossDraft.status).toBe(400);
+
+    const wrongDivSession = await app.handle(
+      new Request('http://localhost/api/live/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          divisionId: 'm2mpd',
+          sessionId: engSessionB.id,
+          speakerId: 'm-isra',
+          role: 'member',
+          text: 'Should reject session belonging to engineering',
+        }),
+      })
+    );
+    expect(wrongDivSession.status).toBe(400);
+
+    // 3. Post messages & drafts into Engineering (default), Engineering (session B), and Operations (default)
+    for (const msg of [
+      {
+        divisionId: 'engineering',
+        sessionId: engDefaultSessionId,
+        speakerId: 'm-marcus',
+        text: 'ENG-DEFAULT-MSG: Deploy billing worker',
+      },
+      {
+        divisionId: 'engineering',
+        sessionId: engSessionB.id,
+        speakerId: 'm-hana',
+        text: 'ENG-SESSB-MSG: Audit latency spikes',
+      },
+      {
+        divisionId: 'm2mpd',
+        sessionId: opsDefaultSessionId,
+        speakerId: 'm-isra',
+        text: 'OPS-MSG: Coordinate regional shift handoff',
+      },
+    ]) {
+      const res = await app.handle(
+        new Request('http://localhost/api/live/messages', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...msg, role: 'member' }),
+        })
+      );
+      expect(res.status).toBe(201);
+    }
+
+    for (const draft of [
+      {
+        divisionId: 'engineering',
+        sessionId: engDefaultSessionId,
+        memberId: 'm-marcus',
+        category: 'plan',
+        text: 'Publish billing worker PR',
+      },
+      {
+        divisionId: 'engineering',
+        sessionId: engSessionB.id,
+        memberId: 'm-hana',
+        category: 'completed',
+        text: 'Triaged p99 latency spikes',
+      },
+      {
+        divisionId: 'm2mpd',
+        sessionId: opsDefaultSessionId,
+        memberId: 'm-isra',
+        category: 'plan',
+        text: 'Finalize operations shift roster',
+      },
+    ]) {
+      const res = await app.handle(
+        new Request('http://localhost/api/live/drafts', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(draft),
+        })
+      );
+      expect(res.status).toBe(201);
+    }
+
+    // 4. Synthetic extract-standup on Engineering session B receives ONLY session B transcript
+    const extractRes = await app.handle(
+      new Request('http://localhost/api/ai/extract-standup', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          divisionId: 'engineering',
+          sessionId: engSessionB.id,
+        }),
+      })
+    );
+    expect(extractRes.status).toBe(200);
+    expect(extractCalls.length).toBe(1);
+    expect(extractCalls[0].sourceText).toContain('ENG-SESSB-MSG');
+    expect(extractCalls[0].sourceText).not.toContain('ENG-DEFAULT-MSG');
+    expect(extractCalls[0].sourceText).not.toContain('OPS-MSG');
+    expect(extractCalls[0].memberIds).not.toContain('m-isra');
+
+    const entriesBeforePublish = store.getState().entries.length;
+    const opsEntriesBefore = store
+      .getState()
+      .entries.filter((e) => e.divisionId === 'm2mpd');
+
+    // 5. Publish ONLY Engineering default session
+    const publishRes = await app.handle(
+      new Request('http://localhost/api/live/publish', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          divisionId: 'engineering',
+          sessionId: engDefaultSessionId,
+          date: '2026-12-03',
+        }),
+      })
+    );
+    expect(publishRes.status).toBe(200);
+    const publishBody = (await publishRes.json()) as { publishedCount: number };
+    expect(publishBody.publishedCount).toBe(1);
+
+    const afterState = store.getState();
+    // Engineering default draft published; Engineering session B drafts, Operations drafts, and legacy unassigned draft remain intact
+    expect(
+      afterState.liveDrafts.some((d) => d.text === 'Publish billing worker PR')
+    ).toBe(false);
+    expect(
+      afterState.liveDrafts.some(
+        (d) =>
+          d.divisionId === 'engineering' &&
+          d.sessionId === engSessionB.id &&
+          d.text === 'Triaged p99 latency spikes'
+      )
+    ).toBe(true);
+    expect(
+      afterState.liveDrafts.some(
+        (d) =>
+          d.divisionId === 'm2mpd' &&
+          d.text === 'Finalize operations shift roster'
+      )
+    ).toBe(true);
+    expect(
+      afterState.liveDrafts.some((d) => d.id === 'ld-legacy-ambiguous')
+    ).toBe(true);
+
+    // Operations messages and entries were untouched
+    expect(
+      afterState.liveMessages.some(
+        (m) => m.divisionId === 'm2mpd' && m.text.includes('OPS-MSG')
+      )
+    ).toBe(true);
+    expect(
+      afterState.entries.filter((e) => e.divisionId === 'm2mpd')
+    ).toEqual(opsEntriesBefore);
+
+    // Marcus engineering entry received the published item without creating extra entries for other divisions
+    const marcusEntry = afterState.entries.find(
+      (e) =>
+        e.memberId === 'm-marcus' &&
+        e.divisionId === 'engineering' &&
+        e.date === '2026-12-03'
+    );
+    expect(
+      marcusEntry?.plans.some((p) => p.text === 'Publish billing worker PR')
+    ).toBe(true);
+    expect(afterState.entries.length).toBe(entriesBeforePublish);
+  });
+
+  test('protects in-memory and disk state via atomic write-then-rename when writeFileSync or renameSync fails', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'standboard-atomic-'));
+    const dataFile = path.join(tmpDir, 'workspace.json');
+
+    try {
+      let failWrite = false;
+      let failRename = false;
+
+      const store = createFileWorkspaceStore(dataFile, {
+        existsSync: fs.existsSync,
+        mkdirSync: fs.mkdirSync,
+        readFileSync: fs.readFileSync,
+        unlinkSync: fs.unlinkSync,
+        writeFileSync: (filePath, data, encoding) => {
+          if (failWrite) {
+            throw new Error('ENOSPC: simulated disk write failure');
+          }
+          fs.writeFileSync(filePath, data, encoding);
+        },
+        renameSync: (oldPath, newPath) => {
+          if (failRename) {
+            throw new Error('EIO: simulated atomic rename failure');
+          }
+          fs.renameSync(oldPath, newPath);
+        },
+      });
+
+      const app = createStandBoardApp({
+        store,
+        gemini: createStubGeminiService(),
+        verifyWsAuth: createTokenAuthVerifier(),
+      });
+
+      // Phase A: Write failure
+      const beforeWriteBytes = fs.readFileSync(dataFile, 'utf-8');
+      failWrite = true;
+      const writeFailRes = await app.handle(
+        new Request('http://localhost/api/tasks', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            title: 'Should survive failed write',
+            project: 'Reliability',
+            divisionId: 'engineering',
+            assigneeId: 'm-marcus',
+            dueDate: '2026-12-12',
+          }),
+        })
+      );
+      expect(writeFailRes.status).toBe(500);
+      expect(fs.readFileSync(dataFile, 'utf-8')).toBe(beforeWriteBytes);
+      expect(fs.readdirSync(tmpDir)).toEqual(['workspace.json']);
+
+      const readAfterWriteFail = await (
+        await app.handle(new Request('http://localhost/api/workspace'))
+      ).json() as { tasks: Array<{ title: string }> };
+      expect(
+        readAfterWriteFail.tasks.some((t) => t.title === 'Should survive failed write')
+      ).toBe(false);
+
+      // Simulate restart before retry
+      const reloadedAfterWriteFail = createFileWorkspaceStore(dataFile);
+      expect(
+        reloadedAfterWriteFail
+          .getState()
+          .tasks.some((t) => t.title === 'Should survive failed write')
+      ).toBe(false);
+
+      // Successful retry persists exactly once
+      failWrite = false;
+      const writeRetryRes = await app.handle(
+        new Request('http://localhost/api/tasks', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            title: 'Should survive failed write',
+            project: 'Reliability',
+            divisionId: 'engineering',
+            assigneeId: 'm-marcus',
+            dueDate: '2026-12-12',
+          }),
+        })
+      );
+      expect(writeRetryRes.status).toBe(201);
+      const afterWriteRetry = createFileWorkspaceStore(dataFile).getState();
+      expect(
+        afterWriteRetry.tasks.filter((t) => t.title === 'Should survive failed write')
+          .length
+      ).toBe(1);
+
+      // Phase B: Rename failure
+      const beforeRenameBytes = fs.readFileSync(dataFile, 'utf-8');
+      failRename = true;
+      const renameFailRes = await app.handle(
+        new Request('http://localhost/api/tasks', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            title: 'Should survive failed rename',
+            project: 'Reliability',
+            divisionId: 'engineering',
+            assigneeId: 'm-marcus',
+            dueDate: '2026-12-13',
+          }),
+        })
+      );
+      expect(renameFailRes.status).toBe(500);
+      expect(fs.readFileSync(dataFile, 'utf-8')).toBe(beforeRenameBytes);
+      // Temp file cleaned up after rename failure
+      expect(fs.readdirSync(tmpDir)).toEqual(['workspace.json']);
+
+      const readAfterRenameFail = await (
+        await app.handle(new Request('http://localhost/api/workspace'))
+      ).json() as { tasks: Array<{ title: string }> };
+      expect(
+        readAfterRenameFail.tasks.some((t) => t.title === 'Should survive failed rename')
+      ).toBe(false);
+
+      // Simulate restart after rename failure
+      expect(
+        createFileWorkspaceStore(dataFile)
+          .getState()
+          .tasks.some((t) => t.title === 'Should survive failed rename')
+      ).toBe(false);
+
+      // Successful retry after rename failure stores exactly once
+      failRename = false;
+      const renameRetryRes = await app.handle(
+        new Request('http://localhost/api/tasks', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            title: 'Should survive failed rename',
+            project: 'Reliability',
+            divisionId: 'engineering',
+            assigneeId: 'm-marcus',
+            dueDate: '2026-12-13',
+          }),
+        })
+      );
+      expect(renameRetryRes.status).toBe(201);
+      const afterRenameRetry = createFileWorkspaceStore(dataFile).getState();
+      expect(
+        afterRenameRetry.tasks.filter(
+          (t) => t.title === 'Should survive failed rename'
+        ).length
+      ).toBe(1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('AI extraction flags unknown, ambiguous, cross-division, and empty-division speakers as needsConfirmation without guessing', async () => {
+    const seed = createSeedWorkspace();
+    seed.liveDrafts = [];
+    // Add two Alex members to engineering to simulate ambiguous first-name transcripts
+    seed.members.push(
+      {
+        id: 'm-alex-1',
+        name: 'Alex Rivera',
+        initials: 'AR',
+        role: 'Backend Engineer',
+        divisionId: 'engineering',
+        avatarBg: '#D1FAE5',
+        avatarText: '#065F46',
+        email: 'alex.r@standboard.team',
+        timezone: 'UTC',
+        active: true,
+      },
+      {
+        id: 'm-alex-2',
+        name: 'Alex Kim',
+        initials: 'AK',
+        role: 'QA Engineer',
+        divisionId: 'engineering',
+        avatarBg: '#DBEAFE',
+        avatarText: '#1E40AF',
+        email: 'alex.k@standboard.team',
+        timezone: 'UTC',
+        active: true,
+      }
+    );
+    // Deactivate all design members to test empty division handling (no fallback to 'm-elena')
+    for (const member of seed.members) {
+      if (member.divisionId === 'design') {
+        member.active = false;
+      }
+    }
+
+    const store = createMemoryWorkspaceStore(seed);
+    const app = createStandBoardApp({
+      store,
+      gemini: createStubGeminiService({
+        extractStandup: async ({ members }) => {
+          if (members.length === 0) {
+            return [
+              {
+                memberId: 'm-elena',
+                category: 'plan',
+                text: 'Design audit without active members',
+              },
+            ];
+          }
+          return [
+            {
+              memberId: 'm-unknown-id',
+              category: 'plan',
+              text: 'Unknown speaker follow-up',
+            },
+            {
+              memberId: '',
+              category: 'blocker',
+              text: 'Alex ambiguous blocker',
+            },
+            {
+              memberId: 'm-isra',
+              category: 'plan',
+              text: 'Cross-division misattributed item',
+            },
+            {
+              memberId: 'm-hana',
+              category: 'completed',
+              text: 'Hana confirmed feature',
+            },
+          ];
+        },
+      }),
+      verifyWsAuth: createTokenAuthVerifier(),
+    });
+
+    const extractEng = await app.handle(
+      new Request('http://localhost/api/ai/extract-standup', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          divisionId: 'engineering',
+          transcript: 'Alex: blocked on staging. Hana: finished migration.',
+        }),
+      })
+    );
+    expect(extractEng.status).toBe(200);
+    const engRes = (await extractEng.json()) as {
+      extracted: Array<{
+        id: string;
+        memberId: string | null;
+        needsConfirmation?: boolean;
+        selected: boolean;
+        text: string;
+      }>;
+    };
+    expect(engRes.extracted.length).toBe(4);
+
+    const unknownItem = engRes.extracted.find((d) => d.text === 'Unknown speaker follow-up')!;
+    const ambiguousItem = engRes.extracted.find((d) => d.text === 'Alex ambiguous blocker')!;
+    const crossItem = engRes.extracted.find((d) => d.text === 'Cross-division misattributed item')!;
+    const confirmedItem = engRes.extracted.find((d) => d.text === 'Hana confirmed feature')!;
+
+    for (const item of [unknownItem, ambiguousItem, crossItem]) {
+      expect(item.memberId).toBeNull();
+      expect(item.needsConfirmation).toBe(true);
+      expect(item.selected).toBe(false);
+    }
+    expect(confirmedItem.memberId).toBe('m-hana');
+    expect(confirmedItem.needsConfirmation).toBe(false);
+    expect(confirmedItem.selected).toBe(true);
+
+    // Operator cannot select an unconfirmed draft before picking an active member
+    const prematureSelect = await app.handle(
+      new Request(`http://localhost/api/live/drafts/${ambiguousItem.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ selected: true }),
+      })
+    );
+    expect(prematureSelect.status).toBe(400);
+
+    // Operator cannot assign a member from another division
+    const crossOwnerPatch = await app.handle(
+      new Request(`http://localhost/api/live/drafts/${ambiguousItem.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ memberId: 'm-isra' }),
+      })
+    );
+    expect(crossOwnerPatch.status).toBe(400);
+
+    // Assigning an active Engineering member resolves confirmation and allows selection + publish
+    const assignPatch = await app.handle(
+      new Request(`http://localhost/api/live/drafts/${ambiguousItem.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ memberId: 'm-alex-1' }),
+      })
+    );
+    expect(assignPatch.status).toBe(200);
+    const selectPatch = await app.handle(
+      new Request(`http://localhost/api/live/drafts/${ambiguousItem.id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ selected: true }),
+      })
+    );
+    expect(selectPatch.status).toBe(200);
+
+    const publishRes = await app.handle(
+      new Request('http://localhost/api/live/publish', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          divisionId: 'engineering',
+          date: '2026-12-03',
+        }),
+      })
+    );
+    expect(publishRes.status).toBe(200);
+    const pubJson = (await publishRes.json()) as { publishedCount: number };
+    expect(pubJson.publishedCount).toBe(2); // Hana + confirmed Alex Rivera item; other 2 stay unconfirmed
+
+    expect(
+      store
+        .getState()
+        .liveDrafts.filter((d) => d.divisionId === 'engineering' && d.needsConfirmation)
+        .length
+    ).toBe(2);
+
+    // Empty division (0 active members) never falls back to 'm-elena'
+    const extractDesign = await app.handle(
+      new Request('http://localhost/api/ai/extract-standup', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          divisionId: 'design',
+          transcript: 'Someone: finished prototype review',
+        }),
+      })
+    );
+    expect(extractDesign.status).toBe(200);
+    const designRes = (await extractDesign.json()) as {
+      extracted: Array<{ memberId: string | null; needsConfirmation?: boolean; selected: boolean }>;
+    };
+    expect(designRes.extracted[0].memberId).toBeNull();
+    expect(designRes.extracted[0].needsConfirmation).toBe(true);
+    expect(designRes.extracted[0].selected).toBe(false);
+  });
+});
+
