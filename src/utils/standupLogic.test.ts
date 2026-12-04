@@ -23,6 +23,12 @@ import {
   validateStandupInput,
   validateTaskInput,
 } from './standupLogic';
+import {
+  getNextTheme,
+  parseStoredTheme,
+  resolveInitialTheme,
+  THEME_STORAGE_KEY,
+} from './theme';
 
 test('week calendar helpers anchor Monday through Sunday cleanly', () => {
   assert.equal(getMondayOfWeek('2026-12-03'), '2026-11-30');
@@ -185,6 +191,24 @@ test('buildChatHistoryPayload strips welcome placeholders and blank messages', (
     { role: 'model', text: 'Ada 2 blocker aktif.' },
   ]);
 });
+
+test('theme helpers resolve stored preference, system fallback, and toggling safely', () => {
+  assert.equal(THEME_STORAGE_KEY, 'standboard-theme');
+  assert.equal(parseStoredTheme('dark'), 'dark');
+  assert.equal(parseStoredTheme('light'), 'light');
+  assert.equal(parseStoredTheme('unknown'), null);
+  assert.equal(parseStoredTheme(null), null);
+
+  assert.equal(resolveInitialTheme('dark', false), 'dark');
+  assert.equal(resolveInitialTheme('light', true), 'light');
+  assert.equal(resolveInitialTheme(null, true), 'dark');
+  assert.equal(resolveInitialTheme(null, false), 'light');
+  assert.equal(resolveInitialTheme('invalid', true), 'dark');
+
+  assert.equal(getNextTheme('light'), 'dark');
+  assert.equal(getNextTheme('dark'), 'light');
+});
+
 
 
 

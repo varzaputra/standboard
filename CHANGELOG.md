@@ -2,6 +2,11 @@
 
 All notable changes to StandBoard are documented in this file.
 
+## [1.0.5] - 2026-12-03
+
+### Added
+- **Light / Dark Mode Toggle with Persistence**: Added a cohesive obsidian-emerald dark color palette across all views, modals, charts, floating AI Assistant, and Google Sign-In button, with an accessible theme toggle in both the desktop sidebar and mobile header, instant flash-free boot initialization, and `localStorage` persistence (`standboard-theme`).
+
 ## [1.0.4] - 2026-12-03
 
 ### Added

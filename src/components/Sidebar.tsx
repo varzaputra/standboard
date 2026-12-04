@@ -7,11 +7,14 @@ import {
   CheckSquare,
   LogOut,
   Menu,
+  Moon,
   Radio,
+  Sun,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { DailyMetrics, Division, DivisionId } from '../types/standup';
+import type { ThemeMode } from '../utils/theme';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 export type NavSection =
@@ -35,6 +38,8 @@ interface SidebarProps {
   onGoogleSignOut: () => void;
   mobileOpen: boolean;
   onToggleMobile: (open: boolean) => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 const NAV_ITEMS: Array<{
@@ -118,8 +123,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onGoogleSignOut,
   mobileOpen,
   onToggleMobile,
+  theme,
+  onToggleTheme,
 }) => {
   const activeDivision = divisions.find((d) => d.id === activeDivisionId) ?? divisions[0];
+  const isDark = theme === 'dark';
 
   const renderSidebarBody = () => (
     <div className="flex h-full flex-col justify-between bg-[#FBFBF9] px-3.5 py-5">
@@ -238,8 +246,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
       </div>
 
-      {/* Google Workspace Account Footer */}
-      <div className="mt-4 border-t border-[#E6E4DD] pt-4">
+      {/* Appearance Toggle & Google Workspace Account Footer */}
+      <div className="mt-4 space-y-3 border-t border-[#E6E4DD] pt-4">
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          aria-pressed={isDark}
+          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          className="flex w-full items-center justify-between rounded-xl border border-[#E6E4DD] bg-white px-3 py-2 text-xs font-semibold text-[#37433E] transition-colors hover:bg-[#F3F2EC]"
+        >
+          <span className="inline-flex items-center gap-2">
+            {isDark ? (
+              <Sun className="h-4 w-4 text-amber-400" />
+            ) : (
+              <Moon className="h-4 w-4 text-[#0B6B53]" />
+            )}
+            <span>{isDark ? 'Dark Mode' : 'Light Mode'}</span>
+          </span>
+          <span className="rounded-lg bg-[#F3F2EC] px-2 py-0.5 text-[11px] font-medium text-[#6B7973]">
+            {isDark ? 'On' : 'Off'}
+          </span>
+        </button>
+
         {googleUser ? (
           <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E6E4DD] bg-white px-3 py-2.5">
             <div className="min-w-0">
@@ -291,13 +319,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
           <BrandMark />
         </div>
-        <button
-          type="button"
-          onClick={() => onSelectNav('live')}
-          className="rounded-xl bg-[#0B6B53] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
-        >
-          Standup Live
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-pressed={isDark}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E6E4DD] bg-white text-[#37433E] hover:bg-[#F3F2EC]"
+          >
+            {isDark ? (
+              <Sun className="h-4 w-4 text-amber-400" />
+            ) : (
+              <Moon className="h-4 w-4 text-[#0B6B53]" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectNav('live')}
+            className="rounded-xl bg-[#0B6B53] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+          >
+            Standup Live
+          </button>
+        </div>
       </header>
 
       {/* Mobile Drawer */}

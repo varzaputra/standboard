@@ -36,6 +36,7 @@ import { AiCoachView } from './components/AiCoachView';
 import { FloatingAiAssistant } from './components/FloatingAiAssistant';
 import { RemindersTeamView } from './components/RemindersTeamView';
 import { useAiAssistantChat } from './hooks/useAiAssistantChat';
+import { useTheme } from './hooks/useTheme';
 import {
   ConfirmDialog,
   type ConfirmDialogState,
@@ -50,6 +51,7 @@ export default function App() {
   const [activeDivisionId, setActiveDivisionId] = useState<DivisionId>('engineering');
   const [selectedDate, setSelectedDate] = useState<string>(DEFAULT_TODAY);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { theme, toggleTheme } = useTheme();
 
   // Google Workspace Auth & API states (in-memory token only)
   const [googleUser, setGoogleUser] = useState<User | null>(null);
@@ -409,6 +411,8 @@ export default function App() {
         onGoogleSignOut={() => void handleGoogleSignOut()}
         mobileOpen={mobileMenuOpen}
         onToggleMobile={setMobileMenuOpen}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
 
       <main className="min-w-0 flex-1 px-4 pt-5 pb-24 sm:px-6 lg:px-8 lg:pt-7 lg:pb-14">
