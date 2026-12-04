@@ -2,6 +2,15 @@
 
 All notable changes to StandBoard are documented in this file.
 
+## [1.0.6] - 2026-12-03
+
+### Changed
+- **Mobile-First Responsive UI/UX Across All Views**:
+  - Added a sticky mobile bottom navigation bar (`Standup`, `Tasks`, `Reports`, `Live`, `Team`) and quick workspace team switcher in the compact mobile header so every primary view and team switch is one thumb-tap away while keeping aggregate sticky chrome under 15% of viewport height.
+  - Replaced wide horizontal-scrolling tables in **Tasks** and **Team Directory** with stacked mobile cards (`md:hidden`) while preserving full desktop data tables (`md:block`).
+  - Upgraded **Check-in**, **Create/Edit Task**, and **Confirmation** modals into mobile-friendly scrollable bottom sheets with 44px+ touch targets, 2-column action footers, and responsive date/momentum grids.
+  - Refined **Standup** week strip, **Reports** 10-day tiles and velocity chart labels, **Standup Live** controls, **Reminders** 7-day selector, and **Floating AI Assistant** positioning above the mobile bottom bar for clean zero-overflow mobile ergonomics.
+
 ## [1.0.5] - 2026-12-03
 
 ### Added

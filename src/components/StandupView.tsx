@@ -229,11 +229,11 @@ export const StandupView: React.FC<StandupViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
           <button
             type="button"
             onClick={() => openEditor(missingMembers[0]?.id ?? activeMembers[0]?.id ?? '')}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#DCDAD2] bg-white px-4 py-2 text-sm font-medium text-[#17211D] transition-colors hover:bg-[#F3F2EC] whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#DCDAD2] bg-white px-3.5 py-2 text-sm font-medium text-[#17211D] transition-colors hover:bg-[#F3F2EC] whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4 text-[#0B6B53]" />
             Log Check-in
@@ -241,43 +241,43 @@ export const StandupView: React.FC<StandupViewProps> = ({
           <button
             type="button"
             onClick={() => void handleCopySummary()}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#085441] whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0B6B53] px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#085441] whitespace-nowrap shrink-0"
           >
             <Copy className="h-4 w-4" />
-            {copiedNotice ? 'Summary Copied' : 'Copy Summary'}
+            {copiedNotice ? 'Copied' : 'Copy Summary'}
           </button>
         </div>
       </div>
 
-      {/* Hero Forest Emerald Banner (Inspired by Screenshot 1) */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#134E3E] px-6 py-5 text-white">
+      {/* Hero Forest Emerald Banner */}
+      <section className="relative overflow-hidden rounded-2xl bg-[#134E3E] px-4 py-4 text-white sm:px-6 sm:py-5">
         <div
           className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full border border-white/10"
           aria-hidden="true"
         />
         <div className="relative flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div className="flex items-start gap-4">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/12 text-emerald-100">
+          <div className="flex items-start gap-3 sm:gap-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/12 text-emerald-100 sm:h-11 sm:w-11">
               <Mic className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="text-xs font-medium text-emerald-200/90">
                 Standup Live · Google Meet & AI Voice Interview
               </div>
-              <h2 className="mt-1 text-lg font-bold tracking-tight text-white sm:text-xl">
+              <h2 className="mt-1 text-base font-bold tracking-tight text-white sm:text-xl">
                 Short sync. Clear direction.
               </h2>
-              <p className="mt-0.5 text-sm text-emerald-100/80">
+              <p className="mt-0.5 text-xs leading-relaxed text-emerald-100/85 sm:text-sm">
                 Run a quick Google Meet video standup or let the Gemini Live assistant interview each teammate asynchronously.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-col items-stretch gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={onOpenLiveRoom}
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[#134E3E] transition-colors hover:bg-emerald-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[#134E3E] transition-colors hover:bg-emerald-50 whitespace-nowrap shrink-0"
             >
               Start Standup Live
               <ArrowRight className="h-4 w-4" />
@@ -285,7 +285,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
             <button
               type="button"
               onClick={onOpenReports}
-              className="text-xs font-medium text-emerald-100 hover:text-white hover:underline whitespace-nowrap shrink-0"
+              className="py-1 text-center text-xs font-medium text-emerald-100 hover:text-white hover:underline whitespace-nowrap shrink-0 sm:text-left"
             >
               Manager Velocity Report →
             </button>
@@ -296,19 +296,19 @@ export const StandupView: React.FC<StandupViewProps> = ({
       {/* Week Calendar Strip */}
       <section
         aria-label="Weekly standup calendar"
-        className="rounded-2xl border border-[#E6E4DD] bg-white p-4"
+        className="rounded-2xl border border-[#E6E4DD] bg-white p-3.5 sm:p-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex w-full items-center gap-1.5 sm:w-auto sm:gap-2">
             <button
               type="button"
               onClick={() => onSelectDate(addDays(selectedDate, -7))}
               aria-label="Previous week"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2E0D8] text-[#37433E] hover:bg-[#F6F5F0]"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2E0D8] text-[#37433E] hover:bg-[#F6F5F0]"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <label className="relative inline-flex items-center">
+            <label className="relative min-w-0 flex-1 sm:flex-initial">
               <span className="sr-only">Choose standup date</span>
               <input
                 type="date"
@@ -316,21 +316,21 @@ export const StandupView: React.FC<StandupViewProps> = ({
                 onChange={(e) => {
                   if (e.target.value) onSelectDate(e.target.value);
                 }}
-                className="rounded-xl border border-[#E2E0D8] bg-[#FAF9F5] px-3 py-1.5 font-mono text-xs font-medium text-[#17211D] tabular-nums focus:border-[#0B6B53] focus:outline-none"
+                className="h-9 w-full rounded-xl border border-[#E2E0D8] bg-[#FAF9F5] px-2.5 py-1.5 font-mono text-xs font-medium text-[#17211D] tabular-nums focus:border-[#0B6B53] focus:outline-none sm:w-auto sm:px-3"
               />
             </label>
             <button
               type="button"
               onClick={() => onSelectDate(addDays(selectedDate, 7))}
               aria-label="Next week"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2E0D8] text-[#37433E] hover:bg-[#F6F5F0]"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2E0D8] text-[#37433E] hover:bg-[#F6F5F0]"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
             <button
               type="button"
               onClick={() => onSelectDate(today)}
-              className="rounded-xl bg-[#E8F5F0] px-3 py-1.5 text-xs font-semibold text-[#0B6B53] hover:bg-[#D5ECE4] whitespace-nowrap shrink-0"
+              className="h-9 rounded-xl bg-[#E8F5F0] px-3 py-1.5 text-xs font-semibold text-[#0B6B53] hover:bg-[#D5ECE4] whitespace-nowrap shrink-0"
             >
               Today
             </button>
@@ -355,7 +355,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
           </div>
         </div>
 
-        <div className="mt-3.5 grid grid-cols-7 gap-2">
+        <div className="mt-3 grid grid-cols-7 gap-1 sm:mt-3.5 sm:gap-2">
           {weekDates.map((d) => {
             const parsed = parseIsoDate(d);
             const isSelected = d === selectedDate;
@@ -367,7 +367,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
                 key={d}
                 type="button"
                 onClick={() => onSelectDate(d)}
-                className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-colors ${
+                className={`flex min-h-[58px] flex-col items-center justify-center rounded-xl border px-0.5 py-2 text-center transition-colors sm:px-2 sm:py-2.5 ${
                   isSelected
                     ? 'border-[#0B6B53] bg-[#0B6B53] text-white'
                     : weekend
@@ -376,17 +376,17 @@ export const StandupView: React.FC<StandupViewProps> = ({
                 }`}
               >
                 <span
-                  className={`text-[10px] font-semibold tracking-wider ${
+                  className={`text-[9px] font-semibold tracking-tight sm:text-[10px] sm:tracking-wider ${
                     isSelected ? 'text-emerald-100' : 'text-[#73807B]'
                   }`}
                 >
                   {WEEKDAY_LABELS[parsed.getUTCDay()]}
                 </span>
-                <span className="mt-0.5 font-mono text-base font-bold tabular-nums">
+                <span className="mt-0.5 font-mono text-sm font-bold tabular-nums sm:text-base">
                   {parsed.getUTCDate()}
                 </span>
                 <span
-                  className={`mt-0.5 text-[10px] tabular-nums ${
+                  className={`mt-0.5 text-[9px] tabular-nums sm:text-[10px] ${
                     isSelected
                       ? 'text-emerald-100'
                       : dayMetric.checkedInCount > 0
@@ -409,31 +409,31 @@ export const StandupView: React.FC<StandupViewProps> = ({
       {/* 4 KPI Summary Cards */}
       <section
         aria-label="Daily standup metrics"
-        className="grid grid-cols-2 gap-3.5 lg:grid-cols-4"
+        className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4"
       >
-        <div className="rounded-2xl border border-[#CBE7DC] bg-[#EAF7F2] p-4">
+        <div className="rounded-2xl border border-[#CBE7DC] bg-[#EAF7F2] p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-xs font-semibold text-[#0B6B53]">
             <span>Today&apos;s Plans</span>
             <ClipboardList className="h-4 w-4 opacity-80" />
           </div>
-          <div className="mt-2 font-mono text-3xl font-bold text-[#102A22] tabular-nums">
+          <div className="mt-1.5 font-mono text-2xl font-bold text-[#102A22] tabular-nums sm:mt-2 sm:text-3xl">
             {metrics.plansCount}
           </div>
           <div className="mt-1 text-xs text-[#46635A]">Active focus items</div>
         </div>
 
-        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-4">
+        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-xs font-semibold text-[#5D6B65]">
             <span>Completed</span>
             <CheckCircle2 className="h-4 w-4 text-[#0B6B53]" />
           </div>
-          <div className="mt-2 font-mono text-3xl font-bold text-[#17211D] tabular-nums">
+          <div className="mt-1.5 font-mono text-2xl font-bold text-[#17211D] tabular-nums sm:mt-2 sm:text-3xl">
             {metrics.completedCount}
           </div>
           <div className="mt-1 text-xs text-[#73807B]">Reported shipped</div>
         </div>
 
-        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-4">
+        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-xs font-semibold text-[#5D6B65]">
             <span>Blockers</span>
             <AlertTriangle
@@ -443,7 +443,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
             />
           </div>
           <div
-            className={`mt-2 font-mono text-3xl font-bold tabular-nums ${
+            className={`mt-1.5 font-mono text-2xl font-bold tabular-nums sm:mt-2 sm:text-3xl ${
               metrics.blockersCount > 0 ? 'text-amber-700' : 'text-[#17211D]'
             }`}
           >
@@ -454,12 +454,12 @@ export const StandupView: React.FC<StandupViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-4">
+        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-xs font-semibold text-[#5D6B65]">
             <span>Pending Check-in</span>
             <Users className="h-4 w-4 text-[#6A7872]" />
           </div>
-          <div className="mt-2 font-mono text-3xl font-bold text-[#17211D] tabular-nums">
+          <div className="mt-1.5 font-mono text-2xl font-bold text-[#17211D] tabular-nums sm:mt-2 sm:text-3xl">
             {metrics.missingCount}
           </div>
           <div className="mt-1 text-xs text-[#73807B] tabular-nums">
@@ -472,7 +472,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Team Members Check-in Grid */}
         <div className="space-y-3.5 xl:col-span-8">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="text-base font-bold text-[#17211D]">
               Team Members{' '}
               <span className="ml-1 font-mono text-xs font-medium text-[#6B7973] tabular-nums">
@@ -480,7 +480,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
               </span>
             </h2>
             <span className="text-xs text-[#717F79]">
-              Click Edit to update plans, completed work, or blockers
+              Tap Edit to update plans, completed work, or blockers
             </span>
           </div>
 
@@ -765,20 +765,21 @@ export const StandupView: React.FC<StandupViewProps> = ({
       {/* Standup Check-in Editor Modal */}
       {editingMemberId && editingMember && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="checkin-modal-title"
         >
           <form
             onSubmit={(e) => void handleSave(e)}
-            className="w-full max-w-lg rounded-2xl border border-[#E6E4DD] bg-white p-6 shadow-xl"
+            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-[#E6E4DD] bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6"
           >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#DCDAD2] sm:hidden" aria-hidden="true" />
             <div className="flex items-start justify-between gap-4">
-              <div>
+              <div className="min-w-0">
                 <h2
                   id="checkin-modal-title"
-                  className="text-lg font-bold text-[#17211D]"
+                  className="text-base font-bold text-[#17211D] sm:text-lg"
                 >
                   Daily Check-in · {editingMember.name}
                 </h2>
@@ -790,7 +791,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
                 type="button"
                 onClick={() => setEditingMemberId(null)}
                 aria-label="Close check-in dialog"
-                className="rounded-lg p-1.5 text-[#687570] hover:bg-[#F3F2EC]"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#687570] hover:bg-[#F3F2EC]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -819,7 +820,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
                   value={completedText}
                   onChange={(e) => setCompletedText(e.target.value)}
                   placeholder="Shipped webhook retry metrics&#10;Reviewed PR #412"
-                  className="mt-1.5 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-base text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
 
@@ -836,7 +837,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
                   value={plansText}
                   onChange={(e) => setPlansText(e.target.value)}
                   placeholder="Deploy failover dry-run in eu-west-1&#10;Pair on Q4 velocity slides"
-                  className="mt-1.5 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-base text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
 
@@ -853,7 +854,7 @@ export const StandupView: React.FC<StandupViewProps> = ({
                   value={blockersText}
                   onChange={(e) => setBlockersText(e.target.value)}
                   placeholder="Waiting for staging VPC allowlist sign-off"
-                  className="mt-1.5 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-base text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
 
@@ -861,13 +862,13 @@ export const StandupView: React.FC<StandupViewProps> = ({
                 <span className="block text-xs font-semibold text-[#37433E]">
                   Momentum Signal
                 </span>
-                <div className="mt-1.5 grid grid-cols-4 gap-2">
+                <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {(['focused', 'energized', 'steady', 'blocked'] as const).map((m) => (
                     <button
                       key={m}
                       type="button"
                       onClick={() => setMood(m)}
-                      className={`rounded-xl border px-3 py-2 text-xs font-semibold capitalize transition-colors ${
+                      className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs font-semibold capitalize transition-colors ${
                         mood === m
                           ? 'border-[#0B6B53] bg-[#EAF7F2] text-[#0B6B53]'
                           : 'border-[#E2E0D8] bg-white text-[#52605A] hover:bg-[#F6F5F0]'
@@ -880,18 +881,18 @@ export const StandupView: React.FC<StandupViewProps> = ({
               </div>
             </div>
 
-            <div className="mt-6 flex items-center justify-end gap-2.5">
+            <div className="mt-6 grid grid-cols-2 gap-2.5 sm:flex sm:items-center sm:justify-end">
               <button
                 type="button"
                 onClick={() => setEditingMemberId(null)}
-                className="rounded-xl border border-[#DCDAD2] bg-white px-4 py-2 text-sm font-medium text-[#37433E] hover:bg-[#F6F5F0]"
+                className="min-h-[44px] rounded-xl border border-[#DCDAD2] bg-white px-4 py-2 text-sm font-medium text-[#37433E] hover:bg-[#F6F5F0]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-xl bg-[#0B6B53] px-5 py-2 text-sm font-semibold text-white hover:bg-[#085441] disabled:opacity-50"
+                className="min-h-[44px] rounded-xl bg-[#0B6B53] px-5 py-2 text-sm font-semibold text-white hover:bg-[#085441] disabled:opacity-50"
               >
                 {saving ? 'Saving...' : 'Save Check-in'}
               </button>

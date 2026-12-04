@@ -78,12 +78,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#E6E4DD] bg-white p-6 shadow-xl">
+      <div className="w-full max-w-md rounded-t-3xl border border-[#E6E4DD] bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6">
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#DCDAD2] sm:hidden" aria-hidden="true" />
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <div
@@ -111,18 +112,18 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close confirmation dialog"
-            className="rounded-lg p-1.5 text-[#687570] hover:bg-[#F3F2EC] hover:text-[#17211D]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#687570] hover:bg-[#F3F2EC] hover:text-[#17211D]"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-6 flex items-center justify-end gap-2.5">
+        <div className="mt-6 grid grid-cols-2 gap-2.5 sm:flex sm:items-center sm:justify-end">
           <button
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="rounded-xl border border-[#DCDAD2] bg-white px-4 py-2 text-sm font-medium text-[#37433E] transition-colors hover:bg-[#F6F5F0] disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="min-h-[44px] rounded-xl border border-[#DCDAD2] bg-white px-4 py-2 text-sm font-medium text-[#37433E] transition-colors hover:bg-[#F6F5F0] disabled:opacity-50 whitespace-nowrap"
           >
             Cancel
           </button>
@@ -130,7 +131,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             type="button"
             onClick={() => void dialog.onConfirm()}
             disabled={busy}
-            className={`rounded-xl px-4 py-2 text-sm font-medium text-white transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 ${
+            className={`min-h-[44px] rounded-xl px-4 py-2 text-sm font-medium text-white transition-colors disabled:opacity-50 whitespace-nowrap ${
               dialog.destructive
                 ? 'bg-red-600 hover:bg-red-700'
                 : 'bg-[#0B6B53] hover:bg-[#085441]'

@@ -86,13 +86,15 @@ const NAV_ITEMS: Array<{
   },
 ];
 
-export const BrandMark: React.FC = () => (
-  <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+export const BrandMark: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
+  <div className="flex items-center gap-2 whitespace-nowrap shrink-0 sm:gap-2.5">
     <div
-      className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B6B53] text-white shadow-xs"
+      className={`flex items-center justify-center rounded-xl bg-[#0B6B53] text-white shadow-xs ${
+        compact ? 'h-8 w-8' : 'h-9 w-9'
+      }`}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
+      <svg viewBox="0 0 24 24" className={compact ? 'h-4 w-4' : 'h-5 w-5'} fill="none">
         <rect x="4" y="6" width="10" height="2.2" rx="1.1" fill="currentColor" />
         <rect x="4" y="10.8" width="7" height="2.2" rx="1.1" fill="currentColor" opacity="0.85" />
         <path
@@ -104,7 +106,11 @@ export const BrandMark: React.FC = () => (
         />
       </svg>
     </div>
-    <span className="font-display text-lg font-bold tracking-tight text-[#17211D]">
+    <span
+      className={`font-display font-bold tracking-tight text-[#17211D] ${
+        compact ? 'text-base sm:text-lg' : 'text-lg'
+      }`}
+    >
       StandBoard
     </span>
   </div>
@@ -304,28 +310,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </div>
   );
 
+const MOBILE_TABS: Array<{
+  id: NavSection;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  { id: 'standup', label: 'Standup', icon: CalendarCheck2 },
+  { id: 'tasks', label: 'Tasks', icon: CheckSquare },
+  { id: 'reports', label: 'Reports', icon: BarChart3 },
+  { id: 'live', label: 'Live', icon: Radio },
+  { id: 'reminders', label: 'Team', icon: BellRing },
+];
+
   return (
     <>
-      {/* Mobile Compact Header (< 15% viewport height: 56px on 844px = 6.6%) */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[#E6E4DD] bg-[#FBFBF9]/95 px-4 backdrop-blur-sm lg:hidden">
-        <div className="flex items-center gap-2.5">
+      {/* Mobile Compact Top Header (52px) */}
+      <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-2 border-b border-[#E6E4DD] bg-[#FBFBF9]/95 px-2.5 backdrop-blur-md sm:px-3 lg:hidden">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => onToggleMobile(true)}
             aria-label="Open navigation menu"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#17211D] hover:bg-[#EFECE5]"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#17211D] hover:bg-[#EFECE5]"
           >
             <Menu className="h-5 w-5" />
           </button>
-          <BrandMark />
+          <BrandMark compact />
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex min-w-0 items-center justify-end gap-1.5">
+          <label htmlFor="mobile-division-select" className="sr-only">
+            Switch workspace team
+          </label>
+          <select
+            id="mobile-division-select"
+            value={activeDivisionId}
+            onChange={(e) => onChangeDivision(e.target.value as DivisionId)}
+            className="h-9 w-[108px] truncate rounded-xl border border-[#E6E4DD] bg-white px-2 text-xs font-semibold text-[#17211D] focus:border-[#0B6B53] focus:outline-none sm:w-auto sm:max-w-[175px] sm:px-2.5"
+          >
+            {divisions.map((div) => (
+              <option key={div.id} value={div.id}>
+                {div.name}
+              </option>
+            ))}
+          </select>
+
           <button
             type="button"
             onClick={onToggleTheme}
             aria-pressed={isDark}
             aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[#E6E4DD] bg-white text-[#37433E] hover:bg-[#F3F2EC]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E6E4DD] bg-white text-[#37433E] hover:bg-[#F3F2EC]"
           >
             {isDark ? (
               <Sun className="h-4 w-4 text-amber-400" />
@@ -333,29 +368,66 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Moon className="h-4 w-4 text-[#0B6B53]" />
             )}
           </button>
-          <button
-            type="button"
-            onClick={() => onSelectNav('live')}
-            className="rounded-xl bg-[#0B6B53] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0"
-          >
-            Standup Live
-          </button>
         </div>
       </header>
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
+        <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/35"
+            className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
             onClick={() => onToggleMobile(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] border-r border-[#E6E4DD] shadow-2xl">
+          <aside
+            aria-label="Mobile navigation drawer"
+            className="relative z-10 w-72 max-w-[85vw] border-r border-[#E6E4DD] shadow-2xl"
+          >
             {renderSidebarBody()}
           </aside>
         </div>
       )}
+
+      {/* Mobile Sticky Bottom Tab Bar (56px, aggregate top+bottom = 108px < 15% of 844px) */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E6E4DD] bg-[#FBFBF9]/95 backdrop-blur-md lg:hidden"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        <div className="grid h-14 grid-cols-5 items-center px-1">
+          {MOBILE_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeNav === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  onSelectNav(tab.id);
+                  onToggleMobile(false);
+                }}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 transition-colors ${
+                  isActive
+                    ? 'text-[#0B6B53]'
+                    : 'text-[#5D6B65] hover:text-[#17211D]'
+                }`}
+              >
+                {isActive && (
+                  <span
+                    className="absolute top-0.5 h-0.5 w-6 rounded-full bg-[#0B6B53]"
+                    aria-hidden="true"
+                  />
+                )}
+                <Icon className="h-[19px] w-[19px] shrink-0" />
+                <span className="truncate text-[10px] font-semibold leading-none tracking-tight">
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* Desktop Fixed Sidebar */}
       <aside className="hidden w-[264px] shrink-0 border-r border-[#E6E4DD] lg:sticky lg:top-0 lg:block lg:h-screen">

@@ -91,12 +91,12 @@ export const FloatingAiAssistant: React.FC<FloatingAiAssistantProps> = ({
           aria-label="StandBoard AI Assistant"
           className={`fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-[#D8D6CE] bg-white shadow-2xl transition-all duration-200 ${
             expanded
-              ? 'inset-3 sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[min(760px,calc(100dvh-2.5rem))] sm:w-[min(680px,calc(100vw-2.5rem))]'
-              : 'inset-x-3 bottom-3 top-16 sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[min(580px,calc(100dvh-3rem))] sm:w-[410px]'
+              ? 'inset-2.5 sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[min(760px,calc(100dvh-2.5rem))] sm:w-[min(680px,calc(100vw-2.5rem))]'
+              : 'inset-x-2.5 bottom-3 top-14 sm:inset-auto sm:bottom-5 sm:right-5 sm:h-[min(580px,calc(100dvh-3rem))] sm:w-[410px]'
           }`}
         >
           {/* Panel Header */}
-          <header className="flex items-center justify-between gap-2 bg-[#134E3E] px-4 py-3 text-white">
+          <header className="flex items-center justify-between gap-2 bg-[#134E3E] px-3.5 py-2.5 text-white sm:px-4 sm:py-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/15">
                 <Bot className="h-4 w-4 text-emerald-100" />
@@ -112,14 +112,14 @@ export const FloatingAiAssistant: React.FC<FloatingAiAssistantProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
               <button
                 type="button"
                 onClick={() => setShowSettings((v) => !v)}
                 aria-label="Toggle assistant settings"
                 aria-pressed={showSettings}
                 title="Role & model settings"
-                className={`rounded-lg p-1.5 transition-colors ${
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
                   showSettings
                     ? 'bg-white/25 text-white'
                     : 'text-emerald-100 hover:bg-white/15 hover:text-white'
@@ -132,7 +132,7 @@ export const FloatingAiAssistant: React.FC<FloatingAiAssistantProps> = ({
                 onClick={chat.resetThread}
                 aria-label="Start new chat thread"
                 title="New thread"
-                className="rounded-lg p-1.5 text-emerald-100 transition-colors hover:bg-white/15 hover:text-white"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-emerald-100 transition-colors hover:bg-white/15 hover:text-white"
               >
                 <RotateCcw className="h-4 w-4" />
               </button>
@@ -141,7 +141,7 @@ export const FloatingAiAssistant: React.FC<FloatingAiAssistantProps> = ({
                 onClick={() => setExpanded((v) => !v)}
                 aria-label={expanded ? 'Compact assistant panel' : 'Expand assistant panel'}
                 title={expanded ? 'Compact size' : 'Expand'}
-                className="hidden rounded-lg p-1.5 text-emerald-100 transition-colors hover:bg-white/15 hover:text-white sm:inline-flex"
+                className="hidden h-9 w-9 items-center justify-center rounded-lg text-emerald-100 transition-colors hover:bg-white/15 hover:text-white sm:inline-flex"
               >
                 {expanded ? (
                   <Minimize2 className="h-4 w-4" />
@@ -154,7 +154,7 @@ export const FloatingAiAssistant: React.FC<FloatingAiAssistantProps> = ({
                 onClick={() => setOpen(false)}
                 aria-label="Minimize AI Assistant"
                 title="Close"
-                className="rounded-lg p-1.5 text-emerald-100 transition-colors hover:bg-white/15 hover:text-white"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-emerald-100 transition-colors hover:bg-white/15 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -341,25 +341,25 @@ export const FloatingAiAssistant: React.FC<FloatingAiAssistantProps> = ({
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask AI Assistant..."
               aria-label="Message floating AI Assistant"
-              className="flex-1 rounded-xl border border-[#DCDAD2] bg-white px-3.5 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:outline-none"
+              className="min-w-0 flex-1 rounded-xl border border-[#DCDAD2] bg-white px-3.5 py-2.5 text-base text-[#17211D] focus:border-[#0B6B53] focus:outline-none sm:py-2 sm:text-sm"
             />
             <button
               type="submit"
               disabled={chat.sending || !input.trim()}
               aria-label="Send message to AI Assistant"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0B6B53] text-white transition-colors hover:bg-[#085441] disabled:opacity-50"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0B6B53] text-white transition-colors hover:bg-[#085441] disabled:opacity-50"
             >
               <Send className="h-4 w-4" />
             </button>
           </form>
         </section>
       ) : (
-        /* Floating Launcher Button */
+        /* Floating Launcher Button — sits cleanly above mobile bottom bar */
         <button
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Open StandBoard AI Assistant"
-          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 rounded-2xl bg-[#134E3E] px-4 py-3 text-sm font-semibold text-white shadow-lg ring-1 ring-white/15 transition-all hover:-translate-y-0.5 hover:bg-[#0B6B53] hover:shadow-xl focus:outline-none focus:ring-2 focus:ring-[#0B6B53] focus:ring-offset-2"
+          className="fixed bottom-[4.5rem] right-3.5 z-40 inline-flex h-12 w-12 items-center justify-center gap-2.5 rounded-2xl bg-[#134E3E] text-sm font-semibold text-white shadow-lg ring-1 ring-white/15 transition-all hover:-translate-y-0.5 hover:bg-[#0B6B53] hover:shadow-xl focus:outline-none focus:ring-2 focus:ring-[#0B6B53] focus:ring-offset-2 sm:h-auto sm:w-auto sm:px-4 sm:py-3 lg:bottom-5 lg:right-5"
         >
           <span className="relative flex h-6 w-6 items-center justify-center">
             <Bot className="h-5 w-5" />

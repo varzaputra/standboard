@@ -415,12 +415,12 @@ export default function App() {
         onToggleTheme={toggleTheme}
       />
 
-      <main className="min-w-0 flex-1 px-4 pt-5 pb-24 sm:px-6 lg:px-8 lg:pt-7 lg:pb-14">
+      <main className="min-w-0 flex-1 px-3.5 pt-4 pb-32 sm:px-6 sm:pt-5 lg:px-8 lg:pt-7 lg:pb-14">
         <div className="mx-auto max-w-[1220px]">
           {authError && (
             <div
               role="alert"
-              className="mb-5 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
+              className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900"
             >
               <span>{authError}</span>
               <button

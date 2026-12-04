@@ -282,21 +282,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
         <button
           type="button"
           onClick={openCreateModal}
-          className="inline-flex items-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#085441] whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B6B53] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#085441] whitespace-nowrap shrink-0 sm:w-auto"
         >
           <Plus className="h-4 w-4" />
           New Task
         </button>
       </div>
 
-      {/* 4 KPI Summary Cards (Matching Screenshot 4) */}
-      <section className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-4">
+      {/* 4 KPI Summary Cards */}
+      <section className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
+        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-xs font-semibold text-[#5D6B65]">
             <span>Total Tasks</span>
             <List className="h-4 w-4 text-[#73807B]" />
           </div>
-          <div className="mt-2 font-mono text-3xl font-bold text-[#17211D] tabular-nums">
+          <div className="mt-1.5 font-mono text-2xl font-bold text-[#17211D] tabular-nums sm:mt-2 sm:text-3xl">
             {stats.total}
           </div>
           <div className="mt-1 text-xs text-[#73807B] tabular-nums">
@@ -304,29 +304,29 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-sky-200/80 bg-sky-50/70 p-4">
+        <div className="rounded-2xl border border-sky-200/80 bg-sky-50/70 p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-xs font-semibold text-sky-900">
             <span>In Progress</span>
             <Clock className="h-4 w-4 text-sky-700" />
           </div>
-          <div className="mt-2 font-mono text-3xl font-bold text-sky-950 tabular-nums">
+          <div className="mt-1.5 font-mono text-2xl font-bold text-sky-950 tabular-nums sm:mt-2 sm:text-3xl">
             {stats.inProgress}
           </div>
           <div className="mt-1 text-xs text-sky-800/80">Active today</div>
         </div>
 
-        <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 p-4">
+        <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-xs font-semibold text-amber-900">
             <span>Blocked</span>
             <AlertTriangle className="h-4 w-4 text-amber-700" />
           </div>
-          <div className="mt-2 font-mono text-3xl font-bold text-amber-950 tabular-nums">
+          <div className="mt-1.5 font-mono text-2xl font-bold text-amber-950 tabular-nums sm:mt-2 sm:text-3xl">
             {stats.blocked}
           </div>
           <div className="mt-1 text-xs text-amber-800/80">Needs unblocking</div>
         </div>
 
-        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-4">
+        <div className="rounded-2xl border border-[#E6E4DD] bg-white p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-xs font-semibold text-[#5D6B65]">
             <span>Overdue</span>
             <CalendarClock
@@ -336,7 +336,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             />
           </div>
           <div
-            className={`mt-2 font-mono text-3xl font-bold tabular-nums ${
+            className={`mt-1.5 font-mono text-2xl font-bold tabular-nums sm:mt-2 sm:text-3xl ${
               stats.overdue > 0 ? 'text-red-700' : 'text-[#17211D]'
             }`}
           >
@@ -347,8 +347,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
       </section>
 
       {/* Filter Toolbar */}
-      <section className="rounded-2xl border border-[#E6E4DD] bg-white p-4 space-y-3">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center">
+      <section className="rounded-2xl border border-[#E6E4DD] bg-white p-3.5 space-y-3 sm:p-4">
+        <div className="flex flex-col gap-2.5 md:flex-row md:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7A8782]" />
             <input
@@ -357,16 +357,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search title, project, or notes..."
               aria-label="Search tasks"
-              className="w-full rounded-xl border border-[#E2E0D8] bg-[#FAF9F5] py-2 pl-9 pr-3 text-sm text-[#17211D] placeholder:text-[#8A9691] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+              className="w-full rounded-xl border border-[#E2E0D8] bg-[#FAF9F5] py-2 pl-9 pr-3 text-base text-[#17211D] placeholder:text-[#8A9691] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:text-sm"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center justify-between gap-2 sm:justify-start">
             <div className="inline-flex rounded-xl border border-[#E2E0D8] bg-[#FAF9F5] p-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   viewMode === 'list'
                     ? 'bg-[#EAF7F2] text-[#0B6B53]'
                     : 'text-[#5D6B65] hover:text-[#17211D]'
@@ -378,7 +378,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('board')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   viewMode === 'board'
                     ? 'bg-[#EAF7F2] text-[#0B6B53]'
                     : 'text-[#5D6B65] hover:text-[#17211D]'
@@ -393,7 +393,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               aria-label="Sort tasks"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'dueDate' | 'priority')}
-              className="rounded-xl border border-[#E2E0D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#37433E] focus:border-[#0B6B53] focus:outline-none"
+              className="min-h-[38px] rounded-xl border border-[#E2E0D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#37433E] focus:border-[#0B6B53] focus:outline-none"
             >
               <option value="dueDate">Sort: Due Date</option>
               <option value="priority">Sort: Priority</option>
@@ -401,14 +401,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <select
             aria-label="Filter by assignee"
             value={assigneeFilter}
             onChange={(e) => setAssigneeFilter(e.target.value)}
-            className="rounded-xl border border-[#E2E0D8] bg-white px-3 py-1.5 text-xs font-medium text-[#37433E] focus:border-[#0B6B53] focus:outline-none"
+            className="min-h-[38px] min-w-0 truncate rounded-xl border border-[#E2E0D8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#37433E] focus:border-[#0B6B53] focus:outline-none sm:px-3"
           >
-            <option value="all">Assignee: All members</option>
+            <option value="all">Assignee: All</option>
             {activeMembers.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}
@@ -420,7 +420,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             aria-label="Filter by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | TaskStatus)}
-            className="rounded-xl border border-[#E2E0D8] bg-white px-3 py-1.5 text-xs font-medium text-[#37433E] focus:border-[#0B6B53] focus:outline-none"
+            className="min-h-[38px] min-w-0 truncate rounded-xl border border-[#E2E0D8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#37433E] focus:border-[#0B6B53] focus:outline-none sm:px-3"
           >
             <option value="all">Status: All</option>
             <option value="todo">To Do</option>
@@ -433,7 +433,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             aria-label="Filter by project"
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
-            className="rounded-xl border border-[#E2E0D8] bg-white px-3 py-1.5 text-xs font-medium text-[#37433E] focus:border-[#0B6B53] focus:outline-none"
+            className="min-h-[38px] min-w-0 truncate rounded-xl border border-[#E2E0D8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#37433E] focus:border-[#0B6B53] focus:outline-none sm:px-3"
           >
             <option value="all">Project: All</option>
             {projects.map((p) => (
@@ -446,7 +446,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           <button
             type="button"
             onClick={() => setOverdueOnly((v) => !v)}
-            className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               overdueOnly
                 ? 'border-red-300 bg-red-50 text-red-700'
                 : 'border-[#E2E0D8] bg-white text-[#52605A] hover:bg-[#F6F5F0]'
@@ -455,7 +455,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             Overdue only
           </button>
 
-          <span className="ml-auto text-xs text-[#73807B] tabular-nums">
+          <span className="col-span-2 text-right text-xs text-[#73807B] tabular-nums sm:ml-auto">
             {filteredTasks.length} shown
           </span>
         </div>
@@ -482,7 +482,89 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       ) : viewMode === 'list' ? (
         <div className="overflow-hidden rounded-2xl border border-[#E6E4DD] bg-white">
-          <div className="overflow-x-auto">
+          {/* Mobile Card List (no horizontal table scroll) */}
+          <ul className="divide-y divide-[#F0EFEA] md:hidden">
+            {filteredTasks.map((task) => {
+              const owner = members.find((m) => m.id === task.assigneeId);
+              const isOverdue = task.status !== 'done' && task.dueDate < today;
+              return (
+                <li key={task.id} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold leading-snug text-[#17211D]">
+                        {task.title}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6B7973] tabular-nums">
+                        <span>{task.project}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{owner?.name ?? 'Unassigned'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="capitalize">{task.priority}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className={isOverdue ? 'font-semibold text-red-700' : ''}>
+                          {formatShortDate(task.dueDate)}
+                          {isOverdue ? ' (Overdue)' : ''}
+                        </span>
+                      </div>
+                      {task.notes && (
+                        <p className="mt-1 line-clamp-2 text-xs text-[#717F79]">
+                          {task.notes}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteTask(task.id)}
+                      aria-label={`Delete task ${task.title}`}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#7A8782] hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <select
+                      aria-label={`Change status for ${task.title}`}
+                      value={task.status}
+                      onChange={(e) =>
+                        void onUpdateTask(task.id, {
+                          status: e.target.value as TaskStatus,
+                        })
+                      }
+                      className={`min-h-[38px] rounded-xl border border-[#E2E0D8] bg-[#FAF9F5] px-3 py-1.5 text-xs font-semibold focus:border-[#0B6B53] focus:outline-none ${STATUS_META[task.status].colorClass}`}
+                    >
+                      <option value="todo">To Do</option>
+                      <option value="in_progress">In Progress</option>
+                      <option value="blocked">Blocked</option>
+                      <option value="done">Done</option>
+                    </select>
+
+                    <div className="flex items-center gap-2">
+                      {googleUser && !task.googleTaskId && (
+                        <button
+                          type="button"
+                          onClick={() => onPushTaskToGoogle(task, defaultGoogleListId)}
+                          className="min-h-[38px] rounded-xl border border-[#DCDAD2] px-3 py-1.5 text-xs font-semibold text-[#0B6B53] hover:bg-[#EAF7F2] whitespace-nowrap"
+                        >
+                          Push to Google
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(task)}
+                        className="min-h-[38px] rounded-xl border border-[#E2E0D8] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#37433E] hover:bg-[#EFECE5]"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          {/* Desktop Data Table */}
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-[#ECEAE3] bg-[#FAF9F5] text-xs font-semibold text-[#64726C]">
                 <tr>
@@ -771,15 +853,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {/* Create / Edit Task Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="task-modal-title"
         >
           <form
             onSubmit={(e) => void handleSubmitTask(e)}
-            className="w-full max-w-lg rounded-2xl border border-[#E6E4DD] bg-white p-6 shadow-xl"
+            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-[#E6E4DD] bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6"
           >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#DCDAD2] sm:hidden" aria-hidden="true" />
             <div className="flex items-start justify-between">
               <h2
                 id="task-modal-title"
@@ -791,7 +874,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 type="button"
                 onClick={() => setModalOpen(false)}
                 aria-label="Close task dialog"
-                className="rounded-lg p-1.5 text-[#687570] hover:bg-[#F3F2EC]"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#687570] hover:bg-[#F3F2EC]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -820,7 +903,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Ship async voice standup reminders"
-                  className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-base text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
 
@@ -838,7 +921,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     value={project}
                     onChange={(e) => setProject(e.target.value)}
                     placeholder="Workspace Web"
-                    className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+                    className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-base text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:text-sm"
                   />
                 </div>
                 <div>
@@ -852,7 +935,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     id="task-assignee"
                     value={assigneeId}
                     onChange={(e) => setAssigneeId(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
                   >
                     {activeMembers.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -863,7 +946,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div>
                   <label
                     htmlFor="task-status"
@@ -875,7 +958,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     id="task-status"
                     value={status}
                     onChange={(e) => setStatus(e.target.value as TaskStatus)}
-                    className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-2.5 py-2 text-sm text-[#17211D]"
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-2.5 py-2 text-sm text-[#17211D]"
                   >
                     <option value="todo">To Do</option>
                     <option value="in_progress">In Progress</option>
@@ -894,14 +977,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     id="task-priority"
                     value={priority}
                     onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                    className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-2.5 py-2 text-sm text-[#17211D]"
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-2.5 py-2 text-sm text-[#17211D]"
                   >
                     <option value="low">Low</option>
                     <option value="medium">Medium</option>
                     <option value="high">High</option>
                   </select>
                 </div>
-                <div>
+                <div className="col-span-2 sm:col-span-1">
                   <label
                     htmlFor="task-due"
                     className="block text-xs font-semibold text-[#37433E]"
@@ -913,7 +996,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     type="date"
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-2.5 py-2 font-mono text-xs text-[#17211D] tabular-nums"
+                    className="mt-1 min-h-[40px] w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-2.5 py-2 font-mono text-xs text-[#17211D] tabular-nums"
                   />
                 </div>
               </div>
@@ -931,23 +1014,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Optional delivery details or dependencies..."
-                  className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-sm text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-[#DCDAD2] bg-[#FAF9F5] px-3 py-2 text-base text-[#17211D] focus:border-[#0B6B53] focus:bg-white focus:outline-none sm:text-sm"
                 />
               </div>
             </div>
 
-            <div className="mt-6 flex items-center justify-end gap-2.5">
+            <div className="mt-6 grid grid-cols-2 gap-2.5 sm:flex sm:items-center sm:justify-end">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="rounded-xl border border-[#DCDAD2] bg-white px-4 py-2 text-sm font-medium text-[#37433E] hover:bg-[#F6F5F0]"
+                className="min-h-[44px] rounded-xl border border-[#DCDAD2] bg-white px-4 py-2 text-sm font-medium text-[#37433E] hover:bg-[#F6F5F0]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-xl bg-[#0B6B53] px-5 py-2 text-sm font-semibold text-white hover:bg-[#085441] disabled:opacity-50"
+                className="min-h-[44px] rounded-xl bg-[#0B6B53] px-5 py-2 text-sm font-semibold text-white hover:bg-[#085441] disabled:opacity-50"
               >
                 {saving ? 'Saving...' : editingTaskId ? 'Update Task' : 'Create Task'}
               </button>
